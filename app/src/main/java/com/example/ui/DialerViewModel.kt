@@ -1,0 +1,2558 @@
+package com.example.ui
+
+import android.view.KeyEvent
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.Contact
+import com.example.data.ContactsRepository
+import com.example.data.DeleteContactResult
+import com.example.data.DeleteRecentsResult
+import com.example.data.PhoneCallHelper
+import com.example.data.PhoneType
+import com.example.data.RecentCall
+import com.example.data.SaveContactResult
+import com.example.data.StructuredContactDetails
+import com.example.data.T9Matcher
+import com.example.data.UpdateContactResult
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class DialerViewModel(
+    private val contactsRepository: ContactsRepository?,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DialerUiState())
+    val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<DialerEvent>(extraBufferCapacity = 16)
+    val events: SharedFlow<DialerEvent> = _events.asSharedFlow()
+
+    private enum class PendingWriteAction {
+        SAVE_NEW_CONTACT,
+        SAVE_EDITED_CONTACT,
+        DELETE_CONTACT,
+        DELETE_RECENT_CALLS,
+    }
+
+    private val consumedDownKeys = mutableSetOf<Int>()
+    private var zeroLongPressConverted = false
+    private var centerLongPressHandled = false
+    private var bannerClearJob: Job? = null
+    private var keyFlashJob: Job? = null
+    private var multiTapCommitJob: Job? = null
+    private var recentMultiTapCommitJob: Job? = null
+    private var draftMultiTapCommitJob: Job? = null
+    private var editMultiTapCommitJob: Job? = null
+    private var deleteCountdownJob: Job? = null
+    private var pendingWriteAction: PendingWriteAction? = null
+
+    fun syncPermissions(
+        hasContacts: Boolean,
+        hasWriteContacts: Boolean = _uiState.value.hasWriteContactsPermission,
+        hasCallLog: Boolean,
+        hasWriteCallLog: Boolean = _uiState.value.hasWriteCallLogPermission,
+        hasCall: Boolean,
+        isDefaultDialer: Boolean = _uiState.value.isDefaultDialer,
+    ) {
+        val prevContacts = _uiState.value.hasContactsPermission
+        val prevCallLog = _uiState.value.hasCallLogPermission
+        _uiState.update {
+            it.copy(
+                hasContactsPermission = hasContacts,
+                hasWriteContactsPermission = hasWriteContacts,
+                hasCallLogPermission = hasCallLog,
+                hasWriteCallLogPermission = hasWriteCallLog,
+                hasCallPermission = hasCall,
+                isDefaultDialer = isDefaultDialer,
+            )
+        }
+        if (hasContacts && (!prevContacts || _uiState.value.allContacts.isEmpty())) {
+            refreshContacts()
+        }
+        if (hasCallLog && (!prevCallLog || _uiState.value.recentCalls.isEmpty())) {
+            refreshRecentCalls()
+        }
+        val action = pendingWriteAction
+        if (action != null) {
+            when (action) {
+                PendingWriteAction.SAVE_NEW_CONTACT -> if (hasWriteContacts) {
+                    pendingWriteAction = null
+                    saveNewContact()
+                }
+                PendingWriteAction.SAVE_EDITED_CONTACT -> if (hasWriteContacts) {
+                    pendingWriteAction = null
+                    saveEditedContact()
+                }
+                PendingWriteAction.DELETE_CONTACT -> if (hasWriteContacts) {
+                    pendingWriteAction = null
+                    confirmDeleteContact()
+                }
+                PendingWriteAction.DELETE_RECENT_CALLS -> if (hasWriteCallLog) {
+                    pendingWriteAction = null
+                    deleteSelectedRecents()
+                }
+            }
+        }
+    }
+
+    fun updateDefaultDialerStatus(isDefault: Boolean) {
+        _uiState.update { it.copy(isDefaultDialer = isDefault) }
+    }
+
+    fun refreshAllData() {
+        val repo = contactsRepository ?: return
+        viewModelScope.launch {
+            if (_uiState.value.hasContactsPermission) {
+                _uiState.update { it.copy(isLoadingContacts = true) }
+                val loaded = repo.loadContacts()
+                val googleAccount = repo.findDefaultGoogleAccount()
+                setContactsInternal(loaded)
+                _uiState.update { it.copy(googleAccountName = googleAccount?.name) }
+            }
+            if (_uiState.value.hasCallLogPermission) {
+                _uiState.update { it.copy(isLoadingRecents = true) }
+                val loadedRecents = repo.loadRecentCalls(
+                    knownContacts = _uiState.value.allContacts,
+                    hasContactsPermission = _uiState.value.hasContactsPermission,
+                )
+                setRecentCallsInternal(loadedRecents)
+            }
+        }
+    }
+
+    fun refreshContacts() {
+        val repo = contactsRepository ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingContacts = true) }
+            val loaded = repo.loadContacts()
+            val googleAccount = repo.findDefaultGoogleAccount()
+            setContactsInternal(loaded)
+            _uiState.update { it.copy(googleAccountName = googleAccount?.name) }
+        }
+    }
+
+    fun refreshRecentCalls() {
+        val repo = contactsRepository ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRecents = true) }
+            val loaded = repo.loadRecentCalls(
+                knownContacts = _uiState.value.allContacts,
+                hasContactsPermission = _uiState.value.hasContactsPermission,
+            )
+            setRecentCallsInternal(loaded)
+        }
+    }
+
+    fun setContactsInternal(contacts: List<Contact>) {
+        _uiState.update { state ->
+            val filteredContacts = T9Matcher.filterByText(contacts, state.contactFilterQuery)
+            val keypadMatches = if (state.dialedNumber.isNotEmpty()) {
+                T9Matcher.filterAndRank(contacts, state.dialedNumber)
+            } else {
+                emptyList()
+            }
+            val safeContactIdx = clampIndex(state.selectedContactIndex, filteredContacts.size)
+            val safeKeypadIdx = state.selectedKeypadMatchIndex?.let { idx ->
+                if (keypadMatches.isEmpty()) null else idx.coerceIn(0, keypadMatches.lastIndex)
+            }
+            state.copy(
+                allContacts = contacts,
+                isLoadingContacts = false,
+                filteredContacts = filteredContacts,
+                selectedContactIndex = safeContactIdx,
+                keypadMatches = keypadMatches,
+                selectedKeypadMatchIndex = safeKeypadIdx,
+            )
+        }
+    }
+
+    fun setRecentCallsInternal(recents: List<RecentCall>) {
+        _uiState.update { state ->
+            val filtered = T9Matcher.filterRecentsByText(recents, state.recentFilterQuery)
+            val safeIdx = clampIndex(state.selectedRecentIndex, filtered.size)
+            val validIds = recents.mapTo(HashSet()) { it.id }
+            val prunedSelection = state.selectedRecentIdsForDeletion.filterTo(HashSet()) { it in validIds }
+            state.copy(
+                recentCalls = recents,
+                filteredRecentCalls = filtered,
+                isLoadingRecents = false,
+                selectedRecentIndex = safeIdx,
+                selectedRecentIdsForDeletion = prunedSelection,
+                isRecentsSelectionMode = state.isRecentsSelectionMode && recents.isNotEmpty(),
+            )
+        }
+    }
+
+    fun setInitialDialNumber(rawNumber: String) {
+        val cleaned = T9Matcher.normalizePhoneNumber(rawNumber)
+        if (cleaned.isEmpty()) return
+        commitPendingMultiTap()
+        commitRecentPendingMultiTap()
+        _uiState.update { state ->
+            val matches = T9Matcher.filterAndRank(state.allContacts, cleaned)
+            state.copy(
+                activeTab = DialerTab.KEYPAD,
+                dialedNumber = cleaned,
+                keypadMatches = matches,
+                selectedKeypadMatchIndex = null,
+                isNewContactButtonFocused = false,
+                isRecentsSelectionMode = false,
+                selectedRecentIdsForDeletion = emptySet(),
+                isDeletingRecents = false,
+            )
+        }
+    }
+
+    fun selectTab(tab: DialerTab) {
+        commitPendingMultiTap()
+        commitRecentPendingMultiTap()
+        if (pendingWriteAction == PendingWriteAction.DELETE_RECENT_CALLS) {
+            pendingWriteAction = null
+        }
+        _uiState.update { state ->
+            if (state.activeTab == tab && state.activeContactDialog == null && !state.isRecentsSelectionMode) {
+                return@update state
+            }
+            state.copy(
+                activeTab = tab,
+                activeContactDialog = null,
+                selectedDialogAction = ContactDialogAction.EDIT,
+                isNewContactButtonFocused = false,
+                isRecentsSelectionMode = false,
+                selectedRecentIdsForDeletion = emptySet(),
+                isDeletingRecents = false,
+                selectedContactIndex = if (tab == DialerTab.CONTACTS) 0 else clampIndex(state.selectedContactIndex, state.filteredContacts.size),
+                selectedRecentIndex = if (tab == DialerTab.RECENTS) 0 else clampIndex(state.selectedRecentIndex, state.filteredRecentCalls.size),
+            )
+        }
+        if (tab == DialerTab.RECENTS && _uiState.value.hasCallLogPermission) {
+            refreshRecentCalls()
+        }
+    }
+
+    private fun moveTabLeft() {
+        val tabs = DialerTab.entries
+        val curIdx = tabs.indexOf(_uiState.value.activeTab)
+        if (curIdx > 0) {
+            selectTab(tabs[curIdx - 1])
+        }
+    }
+
+    private fun moveTabRight() {
+        val tabs = DialerTab.entries
+        val curIdx = tabs.indexOf(_uiState.value.activeTab)
+        if (curIdx < tabs.lastIndex) {
+            selectTab(tabs[curIdx + 1])
+        }
+    }
+
+    fun selectContactAt(index: Int) {
+        commitPendingMultiTap()
+        _uiState.update { state ->
+            if (state.filteredContacts.isEmpty()) return@update state
+            state.copy(selectedContactIndex = index.coerceIn(0, state.filteredContacts.lastIndex))
+        }
+    }
+
+    fun openContactMenuAt(index: Int) {
+        commitPendingMultiTap()
+        val state = _uiState.value
+        val match = state.filteredContacts.getOrNull(index) ?: return
+        _uiState.update {
+            it.copy(
+                selectedContactIndex = index.coerceIn(0, it.filteredContacts.lastIndex),
+                activeContactDialog = match.contact,
+                selectedDialogAction = ContactDialogAction.EDIT,
+            )
+        }
+    }
+
+    fun selectRecentAt(index: Int) {
+        commitRecentPendingMultiTap()
+        _uiState.update { state ->
+            if (state.filteredRecentCalls.isEmpty()) return@update state
+            state.copy(selectedRecentIndex = index.coerceIn(0, state.filteredRecentCalls.lastIndex))
+        }
+    }
+
+    fun openRecentMenuAt(index: Int) {
+        commitRecentPendingMultiTap()
+        val state = _uiState.value
+        val recent = state.filteredRecentCalls.getOrNull(index) ?: return
+        val clamped = index.coerceIn(0, state.filteredRecentCalls.lastIndex)
+        if (recent.phoneNumber.isBlank()) {
+            _uiState.update { it.copy(selectedRecentIndex = clamped) }
+            return
+        }
+        val resolved = resolveRecentContact(recent)
+        _uiState.update {
+            it.copy(
+                selectedRecentIndex = clamped,
+                activeContactDialog = resolved,
+                selectedDialogAction = ContactDialogAction.EDIT,
+            )
+        }
+    }
+
+    // --- Recents Multi-Selection & Batch Deletion ---
+
+    fun enterRecentsSelectionMode(index: Int) {
+        commitRecentPendingMultiTap()
+        _uiState.update { state ->
+            val recent = state.filteredRecentCalls.getOrNull(index) ?: return@update state
+            val clamped = index.coerceIn(0, state.filteredRecentCalls.lastIndex)
+            state.copy(
+                activeContactDialog = null,
+                selectedRecentIndex = clamped,
+                isRecentsSelectionMode = true,
+                selectedRecentIdsForDeletion = state.selectedRecentIdsForDeletion + recent.id,
+                isDeletingRecents = false,
+            )
+        }
+    }
+
+    fun toggleRecentSelectionAt(index: Int) {
+        commitRecentPendingMultiTap()
+        _uiState.update { state ->
+            if (!state.isRecentsSelectionMode) return@update state
+            val recent = state.filteredRecentCalls.getOrNull(index) ?: return@update state
+            val clamped = index.coerceIn(0, state.filteredRecentCalls.lastIndex)
+            val updated = if (recent.id in state.selectedRecentIdsForDeletion) {
+                state.selectedRecentIdsForDeletion - recent.id
+            } else {
+                state.selectedRecentIdsForDeletion + recent.id
+            }
+            state.copy(
+                selectedRecentIndex = clamped,
+                selectedRecentIdsForDeletion = updated,
+            )
+        }
+    }
+
+    fun toggleSelectAllRecents() {
+        _uiState.update { state ->
+            if (!state.isRecentsSelectionMode) return@update state
+            val visibleIds = state.filteredRecentCalls.mapTo(HashSet()) { it.id }
+            if (visibleIds.isEmpty()) return@update state
+            val allSelected = visibleIds.all { it in state.selectedRecentIdsForDeletion }
+            state.copy(
+                selectedRecentIdsForDeletion = if (allSelected) emptySet() else visibleIds,
+            )
+        }
+    }
+
+    fun exitRecentsSelectionMode() {
+        if (pendingWriteAction == PendingWriteAction.DELETE_RECENT_CALLS) {
+            pendingWriteAction = null
+        }
+        _uiState.update { state ->
+            if (!state.isRecentsSelectionMode && state.selectedRecentIdsForDeletion.isEmpty()) {
+                return@update state
+            }
+            state.copy(
+                isRecentsSelectionMode = false,
+                selectedRecentIdsForDeletion = emptySet(),
+                isDeletingRecents = false,
+            )
+        }
+    }
+
+    fun deleteSelectedRecents() {
+        val state = _uiState.value
+        if (!state.isRecentsSelectionMode || state.isDeletingRecents) return
+
+        val idsToDelete = state.selectedRecentIdsForDeletion
+        if (idsToDelete.isEmpty()) {
+            showStatusBanner("Seleziona almeno una chiamata")
+            return
+        }
+
+        if (!state.hasWriteCallLogPermission) {
+            pendingWriteAction = PendingWriteAction.DELETE_RECENT_CALLS
+            _events.tryEmit(DialerEvent.RequestWriteCallLogPermission)
+            return
+        }
+
+        val repo = contactsRepository
+        if (repo == null) {
+            // Unit-test / no-repo path
+            val remaining = state.recentCalls.filterNot { it.id in idsToDelete }
+            val deletedCount = state.recentCalls.size - remaining.size
+            exitRecentsSelectionMode()
+            setRecentCallsInternal(remaining)
+            val msg = if (deletedCount == 1) "1 chiamata eliminata" else "$deletedCount chiamate eliminate"
+            showStatusBanner(msg)
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingRecents = true) }
+            when (val result = repo.deleteRecentCalls(idsToDelete)) {
+                is DeleteRecentsResult.Deleted -> {
+                    exitRecentsSelectionMode()
+                    refreshRecentCalls()
+                    val msg = if (result.count == 1) {
+                        "1 chiamata eliminata"
+                    } else {
+                        "${result.count} chiamate eliminate"
+                    }
+                    showStatusBanner(msg)
+                }
+                DeleteRecentsResult.PermissionDenied -> {
+                    _uiState.update { it.copy(isDeletingRecents = false) }
+                    pendingWriteAction = PendingWriteAction.DELETE_RECENT_CALLS
+                    _events.tryEmit(DialerEvent.RequestWriteCallLogPermission)
+                }
+                DeleteRecentsResult.Failed -> {
+                    _uiState.update { it.copy(isDeletingRecents = false) }
+                    showStatusBanner("Impossibile eliminare le chiamate")
+                }
+            }
+        }
+    }
+
+    fun selectKeypadMatchAt(index: Int?) {
+        _uiState.update { state ->
+            val clamped = index?.let {
+                if (state.keypadMatches.isEmpty()) null else it.coerceIn(0, state.keypadMatches.lastIndex)
+            }
+            state.copy(
+                selectedKeypadMatchIndex = clamped,
+                isNewContactButtonFocused = false,
+            )
+        }
+    }
+
+    // --- New Contact (Google Account default) ---
+
+    fun openNewContactFromDialer() {
+        val num = _uiState.value.dialedNumber.trim()
+        if (num.isBlank()) return
+        openNewContactDraft(num)
+    }
+
+    fun openNewContactDraft(phoneNumber: String) {
+        draftMultiTapCommitJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeContactDialog = null,
+                isNewContactButtonFocused = false,
+                newContactDraft = NewContactDraft(phoneNumber = phoneNumber.trim()),
+            )
+        }
+    }
+
+    fun dismissNewContactDraft() {
+        draftMultiTapCommitJob?.cancel()
+        if (pendingWriteAction == PendingWriteAction.SAVE_NEW_CONTACT) {
+            pendingWriteAction = null
+        }
+        _uiState.update { it.copy(newContactDraft = null) }
+    }
+
+    fun selectNewContactField(field: NewContactField) {
+        commitDraftPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            state.copy(
+                newContactDraft = draft.copy(
+                    activeField = field,
+                    focusedButtonIndex = if (field == NewContactField.ACTIONS) 0 else draft.focusedButtonIndex,
+                )
+            )
+        }
+    }
+
+    fun toggleNewContactFavorite() {
+        commitDraftPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            state.copy(
+                newContactDraft = draft.copy(
+                    isStarred = !draft.isStarred,
+                    activeField = NewContactField.FAVORITE,
+                )
+            )
+        }
+    }
+
+    fun pickNewContactCandidate(candidateIndex: Int) {
+        draftMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val chosen = draft.pendingCandidates.getOrNull(candidateIndex) ?: return@update state
+            val updatedName = (draft.committedName + chosen).take(MAX_CONTACT_NAME_LENGTH)
+            state.copy(
+                newContactDraft = draft.copy(
+                    committedName = updatedName,
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+            )
+        }
+    }
+
+    fun commitDraftPendingMultiTap() {
+        draftMultiTapCommitJob?.cancel()
+        draftMultiTapCommitJob = null
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val pending = draft.pendingChar ?: return@update state
+            state.copy(
+                newContactDraft = draft.copy(
+                    committedName = (draft.committedName + pending).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+            )
+        }
+    }
+
+    private fun handleDraftMultiTapKey(key: Char) {
+        val rawCandidates = T9Matcher.multiTapCandidatesFor(key) ?: return
+        draftMultiTapCommitJob?.cancel()
+
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val isSameKey = draft.pendingKey == key && draft.pendingCandidates.isNotEmpty()
+            val newCommitted: String
+            val newIndex: Int
+            val candidates: List<Char>
+
+            if (isSameKey) {
+                newCommitted = draft.committedName
+                newIndex = (draft.pendingIndex + 1) % draft.pendingCandidates.size
+                candidates = draft.pendingCandidates
+            } else {
+                val prevPending = draft.pendingChar
+                val base = if (prevPending != null) {
+                    (draft.committedName + prevPending).take(MAX_CONTACT_NAME_LENGTH)
+                } else {
+                    draft.committedName
+                }
+                if (base.length >= MAX_CONTACT_NAME_LENGTH) {
+                    return@update state.copy(
+                        newContactDraft = draft.copy(
+                            committedName = base,
+                            pendingKey = null,
+                            pendingIndex = 0,
+                            pendingCandidates = emptyList(),
+                        )
+                    )
+                }
+                newCommitted = base
+                newIndex = 0
+                // Auto-capitalize first letter of contact name and after spaces (e.g. "Mario Rossi")
+                val shouldCapitalize = newCommitted.isEmpty() || newCommitted.endsWith(' ')
+                candidates = if (shouldCapitalize) {
+                    rawCandidates.map { if (it.isLetter()) it.uppercaseChar() else it }
+                } else {
+                    rawCandidates
+                }
+            }
+
+            state.copy(
+                newContactDraft = draft.copy(
+                    committedName = newCommitted,
+                    pendingKey = key,
+                    pendingIndex = newIndex,
+                    pendingCandidates = candidates,
+                )
+            )
+        }
+
+        draftMultiTapCommitJob = viewModelScope.launch {
+            delay(MULTI_TAP_TIMEOUT_MS)
+            commitDraftPendingMultiTap()
+        }
+    }
+
+    private fun handleDraftBackspace() {
+        draftMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val updatedDraft = when {
+                draft.pendingKey != null -> draft.copy(
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                draft.committedName.isNotEmpty() -> draft.copy(
+                    committedName = draft.committedName.dropLast(1),
+                )
+                else -> return@update state
+            }
+            state.copy(newContactDraft = updatedDraft)
+        }
+    }
+
+    fun saveNewContact() {
+        commitDraftPendingMultiTap()
+        val draft = _uiState.value.newContactDraft ?: return
+        if (draft.isSaving) return
+
+        val finalName = draft.fullName.trim()
+        if (finalName.isEmpty()) {
+            showStatusBanner("Inserisci il nome del contatto")
+            return
+        }
+
+        if (!_uiState.value.hasWriteContactsPermission) {
+            pendingWriteAction = PendingWriteAction.SAVE_NEW_CONTACT
+            _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+            return
+        }
+
+        val repo = contactsRepository
+        if (repo == null) {
+            // Unit-test / no-repo path
+            val synthetic = Contact(
+                id = "saved_${System.currentTimeMillis()}",
+                contactId = System.currentTimeMillis(),
+                displayName = finalName,
+                phoneNumber = draft.phoneNumber,
+                normalizedNumber = T9Matcher.normalizePhoneNumber(draft.phoneNumber),
+                phoneType = PhoneType.MOBILE,
+                initials = T9Matcher.computeInitials(finalName),
+                isStarred = draft.isStarred,
+            )
+            setContactsInternal(
+                (_uiState.value.allContacts + synthetic)
+                    .sortedWith(compareByDescending<Contact> { it.isStarred }.thenBy { it.displayName.lowercase() })
+            )
+            dismissNewContactDraft()
+            showStatusBanner("Contatto salvato")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(newContactDraft = state.newContactDraft?.copy(isSaving = true))
+            }
+            val result = repo.saveContactToGoogle(
+                displayName = finalName,
+                phoneNumber = draft.phoneNumber,
+                isStarred = draft.isStarred,
+            )
+            when (result) {
+                is SaveContactResult.SavedToGoogle -> {
+                    dismissNewContactDraft()
+                    refreshAllData()
+                    showStatusBanner("Salvato su Google (${result.accountName})")
+                }
+                SaveContactResult.SavedToDevice -> {
+                    dismissNewContactDraft()
+                    refreshAllData()
+                    showStatusBanner("Contatto salvato")
+                }
+                SaveContactResult.PermissionDenied -> {
+                    _uiState.update { state ->
+                        state.copy(newContactDraft = state.newContactDraft?.copy(isSaving = false))
+                    }
+                    pendingWriteAction = PendingWriteAction.SAVE_NEW_CONTACT
+                    _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+                }
+                else -> {
+                    _uiState.update { state ->
+                        state.copy(newContactDraft = state.newContactDraft?.copy(isSaving = false))
+                    }
+                    showStatusBanner("Impossibile salvare il contatto")
+                }
+            }
+        }
+    }
+
+    // --- Edit Contact Form (Nome, Cognome, Numero) ---
+
+    fun openEditContact(contact: Contact) {
+        editMultiTapCommitJob?.cancel()
+        val isExisting = contact.contactId > 0L
+        val split = if (isExisting) {
+            ContactsRepository.splitDisplayName(contact.displayName)
+        } else {
+            "" to ""
+        }
+        val repo = contactsRepository
+
+        _uiState.update {
+            it.copy(
+                activeContactDialog = null,
+                selectedDialogAction = ContactDialogAction.EDIT,
+                contactEditDraft = ContactEditDraft(
+                    contactId = contact.contactId,
+                    firstNameCommitted = split.first,
+                    lastNameCommitted = split.second,
+                    phoneNumber = contact.phoneNumber,
+                    isStarred = contact.isStarred,
+                    activeField = EditContactField.FIRST_NAME,
+                    isLoading = repo != null && isExisting,
+                ),
+            )
+        }
+
+        if (repo != null && isExisting) {
+            viewModelScope.launch {
+                val details = repo.loadContactDetails(contact)
+                _uiState.update { state ->
+                    val current = state.contactEditDraft ?: return@update state
+                    if (current.contactId != contact.contactId) return@update state
+                    state.copy(
+                        contactEditDraft = current.copy(
+                            rawContactId = details.rawContactId,
+                            nameDataId = details.nameDataId,
+                            phoneDataId = details.phoneDataId,
+                            firstNameCommitted = details.firstName,
+                            lastNameCommitted = details.lastName,
+                            phoneNumber = details.phoneNumber,
+                            isStarred = details.isStarred,
+                            isLoading = false,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissContactEdit() {
+        editMultiTapCommitJob?.cancel()
+        if (pendingWriteAction == PendingWriteAction.SAVE_EDITED_CONTACT) {
+            pendingWriteAction = null
+        }
+        _uiState.update { it.copy(contactEditDraft = null) }
+    }
+
+    fun selectEditField(field: EditContactField) {
+        commitEditPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            state.copy(
+                contactEditDraft = draft.copy(
+                    activeField = field,
+                    focusedButtonIndex = if (field == EditContactField.ACTIONS) 0 else draft.focusedButtonIndex,
+                )
+            )
+        }
+    }
+
+    fun toggleEditContactFavorite() {
+        commitEditPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            state.copy(
+                contactEditDraft = draft.copy(
+                    isStarred = !draft.isStarred,
+                    activeField = EditContactField.FAVORITE,
+                )
+            )
+        }
+    }
+
+    fun clearEditField(field: EditContactField) {
+        editMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            val updated = when (field) {
+                EditContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = "",
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                EditContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = "",
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                EditContactField.PHONE_NUMBER -> draft.copy(
+                    phoneNumber = "",
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                EditContactField.FAVORITE,
+                EditContactField.ACTIONS -> draft
+            }
+            state.copy(contactEditDraft = updated)
+        }
+    }
+
+    fun pickEditCandidate(candidateIndex: Int) {
+        editMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            val chosen = draft.pendingCandidates.getOrNull(candidateIndex) ?: return@update state
+            val updated = when (draft.activeField) {
+                EditContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = (draft.firstNameCommitted + chosen).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                EditContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = (draft.lastNameCommitted + chosen).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                else -> draft
+            }
+            state.copy(contactEditDraft = updated)
+        }
+    }
+
+    fun commitEditPendingMultiTap() {
+        editMultiTapCommitJob?.cancel()
+        editMultiTapCommitJob = null
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            val pending = draft.pendingChar ?: return@update state
+            val updated = when (draft.activeField) {
+                EditContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = (draft.firstNameCommitted + pending).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                EditContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = (draft.lastNameCommitted + pending).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                else -> draft.copy(
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+            }
+            state.copy(contactEditDraft = updated)
+        }
+    }
+
+    private fun handleEditMultiTapKey(key: Char) {
+        val rawCandidates = T9Matcher.multiTapCandidatesFor(key) ?: return
+        editMultiTapCommitJob?.cancel()
+
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            val isFirst = draft.activeField == EditContactField.FIRST_NAME
+            val isLast = draft.activeField == EditContactField.LAST_NAME
+            if (!isFirst && !isLast) return@update state
+
+            val currentCommitted = if (isFirst) draft.firstNameCommitted else draft.lastNameCommitted
+            val isSameKey = draft.pendingKey == key && draft.pendingCandidates.isNotEmpty()
+            val newCommitted: String
+            val newIndex: Int
+            val candidates: List<Char>
+
+            if (isSameKey) {
+                newCommitted = currentCommitted
+                newIndex = (draft.pendingIndex + 1) % draft.pendingCandidates.size
+                candidates = draft.pendingCandidates
+            } else {
+                val prevPending = draft.pendingChar
+                val base = if (prevPending != null) {
+                    (currentCommitted + prevPending).take(MAX_CONTACT_NAME_LENGTH)
+                } else {
+                    currentCommitted
+                }
+                if (base.length >= MAX_CONTACT_NAME_LENGTH) {
+                    val cleared = if (isFirst) {
+                        draft.copy(firstNameCommitted = base, pendingKey = null, pendingIndex = 0, pendingCandidates = emptyList())
+                    } else {
+                        draft.copy(lastNameCommitted = base, pendingKey = null, pendingIndex = 0, pendingCandidates = emptyList())
+                    }
+                    return@update state.copy(contactEditDraft = cleared)
+                }
+                newCommitted = base
+                newIndex = 0
+                val shouldCapitalize = newCommitted.isEmpty() || newCommitted.endsWith(' ')
+                candidates = if (shouldCapitalize) {
+                    rawCandidates.map { if (it.isLetter()) it.uppercaseChar() else it }
+                } else {
+                    rawCandidates
+                }
+            }
+
+            val updated = if (isFirst) {
+                draft.copy(
+                    firstNameCommitted = newCommitted,
+                    pendingKey = key,
+                    pendingIndex = newIndex,
+                    pendingCandidates = candidates,
+                )
+            } else {
+                draft.copy(
+                    lastNameCommitted = newCommitted,
+                    pendingKey = key,
+                    pendingIndex = newIndex,
+                    pendingCandidates = candidates,
+                )
+            }
+            state.copy(contactEditDraft = updated)
+        }
+
+        editMultiTapCommitJob = viewModelScope.launch {
+            delay(MULTI_TAP_TIMEOUT_MS)
+            commitEditPendingMultiTap()
+        }
+    }
+
+    private fun handleEditPhoneChar(ch: Char) {
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            if (draft.phoneNumber.length >= 32) return@update state
+            state.copy(contactEditDraft = draft.copy(phoneNumber = draft.phoneNumber + ch))
+        }
+    }
+
+    private fun handleEditLongPressZero() {
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            if (draft.activeField != EditContactField.PHONE_NUMBER) return@update state
+            val updated = if (draft.phoneNumber.endsWith("0")) {
+                draft.phoneNumber.dropLast(1) + "+"
+            } else {
+                draft.phoneNumber + "+"
+            }
+            state.copy(contactEditDraft = draft.copy(phoneNumber = updated))
+        }
+        flashKey('+')
+    }
+
+    private fun handleEditBackspace() {
+        editMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            val updated = when (draft.activeField) {
+                EditContactField.FIRST_NAME -> when {
+                    draft.pendingKey != null -> draft.copy(
+                        pendingKey = null,
+                        pendingIndex = 0,
+                        pendingCandidates = emptyList(),
+                    )
+                    draft.firstNameCommitted.isNotEmpty() -> draft.copy(
+                        firstNameCommitted = draft.firstNameCommitted.dropLast(1),
+                    )
+                    else -> draft
+                }
+                EditContactField.LAST_NAME -> when {
+                    draft.pendingKey != null -> draft.copy(
+                        pendingKey = null,
+                        pendingIndex = 0,
+                        pendingCandidates = emptyList(),
+                    )
+                    draft.lastNameCommitted.isNotEmpty() -> draft.copy(
+                        lastNameCommitted = draft.lastNameCommitted.dropLast(1),
+                    )
+                    else -> draft
+                }
+                EditContactField.PHONE_NUMBER -> if (draft.phoneNumber.isNotEmpty()) {
+                    draft.copy(phoneNumber = draft.phoneNumber.dropLast(1))
+                } else {
+                    draft
+                }
+                EditContactField.FAVORITE,
+                EditContactField.ACTIONS -> draft
+            }
+            state.copy(contactEditDraft = updated)
+        }
+    }
+
+    fun saveEditedContact() {
+        commitEditPendingMultiTap()
+        val draft = _uiState.value.contactEditDraft ?: return
+        if (draft.isSaving || draft.isLoading) return
+
+        val first = draft.firstNameCommitted.trim()
+        val last = draft.lastNameCommitted.trim()
+        val combinedName = listOf(first, last).filter { it.isNotEmpty() }.joinToString(" ")
+        val number = draft.phoneNumber.trim()
+
+        if (combinedName.isEmpty()) {
+            showStatusBanner("Inserisci il nome del contatto")
+            selectEditField(EditContactField.FIRST_NAME)
+            return
+        }
+        if (number.isEmpty()) {
+            showStatusBanner("Inserisci un numero di telefono")
+            selectEditField(EditContactField.PHONE_NUMBER)
+            return
+        }
+
+        if (!_uiState.value.hasWriteContactsPermission) {
+            pendingWriteAction = PendingWriteAction.SAVE_EDITED_CONTACT
+            _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+            return
+        }
+
+        val repo = contactsRepository
+        if (repo == null) {
+            // Unit-test / no-repo path
+            val normalized = T9Matcher.normalizePhoneNumber(number)
+            val updatedList = if (draft.isNewContact) {
+                val created = Contact(
+                    id = "saved_${System.currentTimeMillis()}",
+                    contactId = System.currentTimeMillis(),
+                    displayName = combinedName,
+                    phoneNumber = number,
+                    normalizedNumber = normalized,
+                    phoneType = PhoneType.MOBILE,
+                    initials = T9Matcher.computeInitials(combinedName),
+                    isStarred = draft.isStarred,
+                )
+                _uiState.value.allContacts + created
+            } else {
+                _uiState.value.allContacts.map { c ->
+                    if (c.contactId == draft.contactId) {
+                        c.copy(
+                            displayName = combinedName,
+                            phoneNumber = number,
+                            normalizedNumber = normalized,
+                            initials = T9Matcher.computeInitials(combinedName),
+                            isStarred = draft.isStarred,
+                        )
+                    } else {
+                        c
+                    }
+                }
+            }
+            setContactsInternal(
+                updatedList.sortedWith(compareByDescending<Contact> { it.isStarred }.thenBy { it.displayName.lowercase() })
+            )
+            dismissContactEdit()
+            showStatusBanner(if (draft.isNewContact) "Contatto salvato" else "Contatto aggiornato")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(contactEditDraft = state.contactEditDraft?.copy(isSaving = true))
+            }
+            if (draft.isNewContact) {
+                val result = repo.saveContactToGoogle(
+                    displayName = combinedName,
+                    phoneNumber = number,
+                    firstName = first,
+                    lastName = last,
+                    isStarred = draft.isStarred,
+                )
+                when (result) {
+                    is SaveContactResult.SavedToGoogle -> {
+                        dismissContactEdit()
+                        refreshAllData()
+                        showStatusBanner("Salvato su Google (${result.accountName})")
+                    }
+                    SaveContactResult.SavedToDevice -> {
+                        dismissContactEdit()
+                        refreshAllData()
+                        showStatusBanner("Contatto salvato")
+                    }
+                    SaveContactResult.PermissionDenied -> {
+                        _uiState.update { s ->
+                            s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
+                        }
+                        pendingWriteAction = PendingWriteAction.SAVE_EDITED_CONTACT
+                        _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+                    }
+                    else -> {
+                        _uiState.update { s ->
+                            s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
+                        }
+                        showStatusBanner("Impossibile salvare il contatto")
+                    }
+                }
+            } else {
+                val details = StructuredContactDetails(
+                    contactId = draft.contactId,
+                    rawContactId = draft.rawContactId,
+                    firstName = first,
+                    lastName = last,
+                    phoneNumber = number,
+                    nameDataId = draft.nameDataId,
+                    phoneDataId = draft.phoneDataId,
+                    isStarred = draft.isStarred,
+                )
+                when (repo.updateContact(details, first, last, number, isStarred = draft.isStarred)) {
+                    UpdateContactResult.Updated -> {
+                        dismissContactEdit()
+                        refreshAllData()
+                        showStatusBanner("Contatto aggiornato")
+                    }
+                    UpdateContactResult.PermissionDenied -> {
+                        _uiState.update { s ->
+                            s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
+                        }
+                        pendingWriteAction = PendingWriteAction.SAVE_EDITED_CONTACT
+                        _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+                    }
+                    UpdateContactResult.Failed -> {
+                        _uiState.update { s ->
+                            s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
+                        }
+                        showStatusBanner("Impossibile modificare il contatto")
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Delete Contact Confirmation (5-second auto-close) ---
+
+    fun openDeleteConfirmation(contact: Contact) {
+        if (contact.contactId <= 0L) return
+        deleteCountdownJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeContactDialog = null,
+                selectedDialogAction = ContactDialogAction.EDIT,
+                deleteContactConfirmation = DeleteContactConfirmation(
+                    contact = contact,
+                    secondsRemaining = DELETE_CONFIRM_SECONDS,
+                    totalSeconds = DELETE_CONFIRM_SECONDS,
+                    focusedButtonIndex = 1,
+                    isDeleting = false,
+                ),
+            )
+        }
+        deleteCountdownJob = viewModelScope.launch {
+            for (remaining in (DELETE_CONFIRM_SECONDS - 1) downTo 1) {
+                delay(1000L)
+                val current = _uiState.value.deleteContactConfirmation ?: return@launch
+                if (current.isDeleting) return@launch
+                _uiState.update { s ->
+                    s.copy(
+                        deleteContactConfirmation = s.deleteContactConfirmation?.copy(
+                            secondsRemaining = remaining,
+                        )
+                    )
+                }
+            }
+            delay(1000L)
+            val current = _uiState.value.deleteContactConfirmation ?: return@launch
+            if (!current.isDeleting) {
+                dismissDeleteConfirmation()
+            }
+        }
+    }
+
+    fun dismissDeleteConfirmation() {
+        deleteCountdownJob?.cancel()
+        deleteCountdownJob = null
+        if (pendingWriteAction == PendingWriteAction.DELETE_CONTACT) {
+            pendingWriteAction = null
+        }
+        _uiState.update { it.copy(deleteContactConfirmation = null) }
+    }
+
+    fun confirmDeleteContact() {
+        val confirmation = _uiState.value.deleteContactConfirmation ?: return
+        if (confirmation.isDeleting) return
+        deleteCountdownJob?.cancel()
+        deleteCountdownJob = null
+
+        if (!_uiState.value.hasWriteContactsPermission) {
+            pendingWriteAction = PendingWriteAction.DELETE_CONTACT
+            _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+            return
+        }
+
+        val target = confirmation.contact
+        val repo = contactsRepository
+        if (repo == null) {
+            // Unit-test / no-repo path
+            val remaining = _uiState.value.allContacts.filterNot { it.contactId == target.contactId }
+            setContactsInternal(remaining)
+            dismissDeleteConfirmation()
+            showStatusBanner("Contatto eliminato")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(deleteContactConfirmation = s.deleteContactConfirmation?.copy(isDeleting = true))
+            }
+            when (repo.deleteContact(target.contactId)) {
+                DeleteContactResult.Deleted -> {
+                    dismissDeleteConfirmation()
+                    refreshAllData()
+                    showStatusBanner("Contatto eliminato")
+                }
+                DeleteContactResult.PermissionDenied -> {
+                    _uiState.update { s ->
+                        s.copy(deleteContactConfirmation = s.deleteContactConfirmation?.copy(isDeleting = false))
+                    }
+                    pendingWriteAction = PendingWriteAction.DELETE_CONTACT
+                    _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+                }
+                DeleteContactResult.Failed -> {
+                    dismissDeleteConfirmation()
+                    showStatusBanner("Impossibile eliminare il contatto")
+                }
+            }
+        }
+    }
+
+    // --- Contacts Multi-Tap Search ---
+
+    fun pickMultiTapCandidate(candidateIndex: Int) {
+        multiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val chosen = state.pendingMultiTapCandidates.getOrNull(candidateIndex) ?: return@update state
+            val updatedCommitted = (state.contactSearchCommitted + chosen).take(MAX_CONTACT_QUERY_LENGTH)
+            val filtered = T9Matcher.filterByText(state.allContacts, updatedCommitted)
+            state.copy(
+                contactSearchCommitted = updatedCommitted,
+                pendingMultiTapKey = null,
+                pendingMultiTapIndex = 0,
+                pendingMultiTapCandidates = emptyList(),
+                filteredContacts = filtered,
+                selectedContactIndex = 0,
+            )
+        }
+    }
+
+    fun commitPendingMultiTap() {
+        multiTapCommitJob?.cancel()
+        multiTapCommitJob = null
+        val current = _uiState.value
+        val pendingChar = current.pendingMultiTapChar ?: return
+        _uiState.update { state ->
+            val updatedCommitted = (state.contactSearchCommitted + pendingChar).take(MAX_CONTACT_QUERY_LENGTH)
+            state.copy(
+                contactSearchCommitted = updatedCommitted,
+                pendingMultiTapKey = null,
+                pendingMultiTapIndex = 0,
+                pendingMultiTapCandidates = emptyList(),
+            )
+        }
+    }
+
+    private fun handleContactsMultiTapKey(key: Char) {
+        val candidates = T9Matcher.multiTapCandidatesFor(key) ?: return
+        multiTapCommitJob?.cancel()
+
+        _uiState.update { state ->
+            val isSameKey = state.pendingMultiTapKey == key && state.pendingMultiTapCandidates.isNotEmpty()
+            val newCommitted: String
+            val newIndex: Int
+
+            if (isSameKey) {
+                newCommitted = state.contactSearchCommitted
+                newIndex = (state.pendingMultiTapIndex + 1) % candidates.size
+            } else {
+                val prevPending = state.pendingMultiTapChar
+                val base = if (prevPending != null) {
+                    (state.contactSearchCommitted + prevPending).take(MAX_CONTACT_QUERY_LENGTH)
+                } else {
+                    state.contactSearchCommitted
+                }
+                if (base.length >= MAX_CONTACT_QUERY_LENGTH) {
+                    return@update state.copy(
+                        contactSearchCommitted = base,
+                        pendingMultiTapKey = null,
+                        pendingMultiTapIndex = 0,
+                        pendingMultiTapCandidates = emptyList(),
+                    )
+                }
+                newCommitted = base
+                newIndex = 0
+            }
+
+            val effectiveQuery = newCommitted + candidates[newIndex]
+            val filtered = T9Matcher.filterByText(state.allContacts, effectiveQuery)
+            state.copy(
+                contactSearchCommitted = newCommitted,
+                pendingMultiTapKey = key,
+                pendingMultiTapIndex = newIndex,
+                pendingMultiTapCandidates = candidates,
+                filteredContacts = filtered,
+                selectedContactIndex = 0,
+            )
+        }
+
+        multiTapCommitJob = viewModelScope.launch {
+            delay(MULTI_TAP_TIMEOUT_MS)
+            commitPendingMultiTap()
+        }
+    }
+
+    // --- Recents Multi-Tap Search ---
+
+    fun pickRecentMultiTapCandidate(candidateIndex: Int) {
+        recentMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val chosen = state.pendingRecentMultiTapCandidates.getOrNull(candidateIndex) ?: return@update state
+            val updatedCommitted = (state.recentSearchCommitted + chosen).take(MAX_CONTACT_QUERY_LENGTH)
+            val filtered = T9Matcher.filterRecentsByText(state.recentCalls, updatedCommitted)
+            state.copy(
+                recentSearchCommitted = updatedCommitted,
+                pendingRecentMultiTapKey = null,
+                pendingRecentMultiTapIndex = 0,
+                pendingRecentMultiTapCandidates = emptyList(),
+                filteredRecentCalls = filtered,
+                selectedRecentIndex = 0,
+            )
+        }
+    }
+
+    fun commitRecentPendingMultiTap() {
+        recentMultiTapCommitJob?.cancel()
+        recentMultiTapCommitJob = null
+        val current = _uiState.value
+        val pendingChar = current.pendingRecentMultiTapChar ?: return
+        _uiState.update { state ->
+            val updatedCommitted = (state.recentSearchCommitted + pendingChar).take(MAX_CONTACT_QUERY_LENGTH)
+            state.copy(
+                recentSearchCommitted = updatedCommitted,
+                pendingRecentMultiTapKey = null,
+                pendingRecentMultiTapIndex = 0,
+                pendingRecentMultiTapCandidates = emptyList(),
+            )
+        }
+    }
+
+    private fun handleRecentsMultiTapKey(key: Char) {
+        val candidates = T9Matcher.multiTapCandidatesFor(key) ?: return
+        recentMultiTapCommitJob?.cancel()
+
+        _uiState.update { state ->
+            val isSameKey = state.pendingRecentMultiTapKey == key && state.pendingRecentMultiTapCandidates.isNotEmpty()
+            val newCommitted: String
+            val newIndex: Int
+
+            if (isSameKey) {
+                newCommitted = state.recentSearchCommitted
+                newIndex = (state.pendingRecentMultiTapIndex + 1) % candidates.size
+            } else {
+                val prevPending = state.pendingRecentMultiTapChar
+                val base = if (prevPending != null) {
+                    (state.recentSearchCommitted + prevPending).take(MAX_CONTACT_QUERY_LENGTH)
+                } else {
+                    state.recentSearchCommitted
+                }
+                if (base.length >= MAX_CONTACT_QUERY_LENGTH) {
+                    return@update state.copy(
+                        recentSearchCommitted = base,
+                        pendingRecentMultiTapKey = null,
+                        pendingRecentMultiTapIndex = 0,
+                        pendingRecentMultiTapCandidates = emptyList(),
+                    )
+                }
+                newCommitted = base
+                newIndex = 0
+            }
+
+            val effectiveQuery = newCommitted + candidates[newIndex]
+            val filtered = T9Matcher.filterRecentsByText(state.recentCalls, effectiveQuery)
+            state.copy(
+                recentSearchCommitted = newCommitted,
+                pendingRecentMultiTapKey = key,
+                pendingRecentMultiTapIndex = newIndex,
+                pendingRecentMultiTapCandidates = candidates,
+                filteredRecentCalls = filtered,
+                selectedRecentIndex = 0,
+            )
+        }
+
+        recentMultiTapCommitJob = viewModelScope.launch {
+            delay(MULTI_TAP_TIMEOUT_MS)
+            commitRecentPendingMultiTap()
+        }
+    }
+
+    private fun appendCommittedRecentChar(ch: Char) {
+        _uiState.update { state ->
+            if (state.recentSearchCommitted.length >= MAX_CONTACT_QUERY_LENGTH) return@update state
+            val updated = state.recentSearchCommitted + ch
+            val filtered = T9Matcher.filterRecentsByText(state.recentCalls, updated)
+            state.copy(
+                recentSearchCommitted = updated,
+                filteredRecentCalls = filtered,
+                selectedRecentIndex = 0,
+            )
+        }
+    }
+
+    fun onDigitPressed(digit: Char, playTone: Boolean = true) {
+        flashKey(digit)
+
+        val current = _uiState.value
+        if (current.deleteContactConfirmation != null) {
+            if (digit == '0') dismissDeleteConfirmation()
+            return
+        }
+
+        if (current.contactEditDraft != null) {
+            val draft = current.contactEditDraft
+            when (draft.activeField) {
+                EditContactField.FIRST_NAME,
+                EditContactField.LAST_NAME -> when {
+                    digit in '0'..'9' -> handleEditMultiTapKey(digit)
+                    digit == '#' -> commitEditPendingMultiTap()
+                }
+                EditContactField.PHONE_NUMBER -> {
+                    if (digit in '0'..'9' || digit == '*' || digit == '#' || digit == '+') {
+                        handleEditPhoneChar(digit)
+                    }
+                }
+                EditContactField.FAVORITE,
+                EditContactField.ACTIONS -> Unit
+            }
+            return
+        }
+
+        if (current.newContactDraft != null) {
+            when {
+                digit in '0'..'9' -> {
+                    if (current.newContactDraft.activeField != NewContactField.NAME) {
+                        selectNewContactField(NewContactField.NAME)
+                    }
+                    handleDraftMultiTapKey(digit)
+                }
+                digit == '#' -> commitDraftPendingMultiTap()
+            }
+            return
+        }
+
+        if (current.activeContactDialog != null) {
+            val actions = current.availableDialogActions
+            when (digit) {
+                '1' -> executeDialogAction(ContactDialogAction.CALL)
+                '2' -> executeDialogAction(ContactDialogAction.EDIT)
+                '3' -> executeDialogAction(ContactDialogAction.SEND_SMS)
+                '4' -> if (ContactDialogAction.DELETE in actions) {
+                    executeDialogAction(ContactDialogAction.DELETE)
+                }
+                '0' -> dismissContactDialog()
+            }
+            return
+        }
+
+        when (current.activeTab) {
+            DialerTab.KEYPAD -> {
+                if (playTone) {
+                    _events.tryEmit(DialerEvent.PlayDtmf(digit))
+                }
+                appendDialedDigit(digit)
+            }
+            DialerTab.CONTACTS -> {
+                when {
+                    digit in '0'..'9' -> handleContactsMultiTapKey(digit)
+                    digit == '#' -> commitPendingMultiTap()
+                    digit == '+' -> {
+                        commitPendingMultiTap()
+                        appendCommittedContactChar('+')
+                    }
+                }
+            }
+            DialerTab.RECENTS -> {
+                if (current.isRecentsSelectionMode) return
+                when {
+                    digit in '0'..'9' -> handleRecentsMultiTapKey(digit)
+                    digit == '#' -> commitRecentPendingMultiTap()
+                    digit == '+' -> {
+                        commitRecentPendingMultiTap()
+                        appendCommittedRecentChar('+')
+                    }
+                }
+            }
+        }
+    }
+
+    fun onLongPressZero() {
+        val current = _uiState.value
+        if (current.deleteContactConfirmation != null) return
+        if (current.contactEditDraft != null) {
+            handleEditLongPressZero()
+            return
+        }
+        if (current.newContactDraft != null || current.activeContactDialog != null) return
+        when (current.activeTab) {
+            DialerTab.KEYPAD -> {
+                _uiState.update { state ->
+                    val updated = if (state.dialedNumber.endsWith("0")) {
+                        state.dialedNumber.dropLast(1) + "+"
+                    } else {
+                        state.dialedNumber + "+"
+                    }
+                    val matches = T9Matcher.filterAndRank(state.allContacts, updated)
+                    state.copy(
+                        dialedNumber = updated,
+                        keypadMatches = matches,
+                        selectedKeypadMatchIndex = null,
+                        isNewContactButtonFocused = false,
+                    )
+                }
+                flashKey('+')
+            }
+            DialerTab.CONTACTS -> {
+                multiTapCommitJob?.cancel()
+                _uiState.update { state ->
+                    val base = state.contactSearchCommitted
+                    val updated = (base + "+").take(MAX_CONTACT_QUERY_LENGTH)
+                    val filtered = T9Matcher.filterByText(state.allContacts, updated)
+                    state.copy(
+                        contactSearchCommitted = updated,
+                        pendingMultiTapKey = null,
+                        pendingMultiTapIndex = 0,
+                        pendingMultiTapCandidates = emptyList(),
+                        filteredContacts = filtered,
+                        selectedContactIndex = 0,
+                    )
+                }
+                flashKey('+')
+            }
+            DialerTab.RECENTS -> {
+                if (current.isRecentsSelectionMode) return
+                recentMultiTapCommitJob?.cancel()
+                _uiState.update { state ->
+                    val base = state.recentSearchCommitted
+                    val updated = (base + "+").take(MAX_CONTACT_QUERY_LENGTH)
+                    val filtered = T9Matcher.filterRecentsByText(state.recentCalls, updated)
+                    state.copy(
+                        recentSearchCommitted = updated,
+                        pendingRecentMultiTapKey = null,
+                        pendingRecentMultiTapIndex = 0,
+                        pendingRecentMultiTapCandidates = emptyList(),
+                        filteredRecentCalls = filtered,
+                        selectedRecentIndex = 0,
+                    )
+                }
+                flashKey('+')
+            }
+        }
+    }
+
+    private fun appendCommittedContactChar(ch: Char) {
+        _uiState.update { state ->
+            if (state.contactSearchCommitted.length >= MAX_CONTACT_QUERY_LENGTH) return@update state
+            val updated = state.contactSearchCommitted + ch
+            val filtered = T9Matcher.filterByText(state.allContacts, updated)
+            state.copy(
+                contactSearchCommitted = updated,
+                filteredContacts = filtered,
+                selectedContactIndex = 0,
+            )
+        }
+    }
+
+    private fun appendDialedDigit(digit: Char) {
+        _uiState.update { state ->
+            if (state.dialedNumber.length >= 32) return@update state
+            val updated = state.dialedNumber + digit
+            val matches = T9Matcher.filterAndRank(state.allContacts, updated)
+            state.copy(
+                dialedNumber = updated,
+                keypadMatches = matches,
+                selectedKeypadMatchIndex = null,
+                isNewContactButtonFocused = false,
+            )
+        }
+    }
+
+    fun onBackspace() {
+        val state = _uiState.value
+        if (state.deleteContactConfirmation != null) {
+            dismissDeleteConfirmation()
+            return
+        }
+        if (state.contactEditDraft != null) {
+            handleEditBackspace()
+            return
+        }
+        if (state.newContactDraft != null) {
+            handleDraftBackspace()
+            return
+        }
+        if (state.activeContactDialog != null) {
+            dismissContactDialog()
+            return
+        }
+        when (state.activeTab) {
+            DialerTab.KEYPAD -> {
+                if (state.dialedNumber.isNotEmpty()) {
+                    _uiState.update { s ->
+                        val updated = s.dialedNumber.dropLast(1)
+                        val matches = if (updated.isNotEmpty()) {
+                            T9Matcher.filterAndRank(s.allContacts, updated)
+                        } else {
+                            emptyList()
+                        }
+                        s.copy(
+                            dialedNumber = updated,
+                            keypadMatches = matches,
+                            selectedKeypadMatchIndex = null,
+                            isNewContactButtonFocused = false,
+                        )
+                    }
+                }
+            }
+            DialerTab.CONTACTS -> {
+                multiTapCommitJob?.cancel()
+                if (state.pendingMultiTapKey != null) {
+                    _uiState.update { s ->
+                        val filtered = T9Matcher.filterByText(s.allContacts, s.contactSearchCommitted)
+                        s.copy(
+                            pendingMultiTapKey = null,
+                            pendingMultiTapIndex = 0,
+                            pendingMultiTapCandidates = emptyList(),
+                            filteredContacts = filtered,
+                            selectedContactIndex = 0,
+                        )
+                    }
+                } else if (state.contactSearchCommitted.isNotEmpty()) {
+                    _uiState.update { s ->
+                        val updated = s.contactSearchCommitted.dropLast(1)
+                        val filtered = T9Matcher.filterByText(s.allContacts, updated)
+                        s.copy(
+                            contactSearchCommitted = updated,
+                            filteredContacts = filtered,
+                            selectedContactIndex = 0,
+                        )
+                    }
+                }
+            }
+            DialerTab.RECENTS -> {
+                if (state.isRecentsSelectionMode) {
+                    exitRecentsSelectionMode()
+                    return
+                }
+                recentMultiTapCommitJob?.cancel()
+                if (state.pendingRecentMultiTapKey != null) {
+                    _uiState.update { s ->
+                        val filtered = T9Matcher.filterRecentsByText(s.recentCalls, s.recentSearchCommitted)
+                        s.copy(
+                            pendingRecentMultiTapKey = null,
+                            pendingRecentMultiTapIndex = 0,
+                            pendingRecentMultiTapCandidates = emptyList(),
+                            filteredRecentCalls = filtered,
+                            selectedRecentIndex = 0,
+                        )
+                    }
+                } else if (state.recentSearchCommitted.isNotEmpty()) {
+                    _uiState.update { s ->
+                        val updated = s.recentSearchCommitted.dropLast(1)
+                        val filtered = T9Matcher.filterRecentsByText(s.recentCalls, updated)
+                        s.copy(
+                            recentSearchCommitted = updated,
+                            filteredRecentCalls = filtered,
+                            selectedRecentIndex = 0,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onClearAll() {
+        val state = _uiState.value
+        if (state.deleteContactConfirmation != null) {
+            dismissDeleteConfirmation()
+            return
+        }
+        if (state.contactEditDraft != null) {
+            clearEditField(state.contactEditDraft.activeField)
+            return
+        }
+        if (state.newContactDraft != null) {
+            draftMultiTapCommitJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    newContactDraft = it.newContactDraft?.copy(
+                        committedName = "",
+                        pendingKey = null,
+                        pendingIndex = 0,
+                        pendingCandidates = emptyList(),
+                    )
+                )
+            }
+            return
+        }
+        if (state.activeContactDialog != null) {
+            dismissContactDialog()
+            return
+        }
+        when (state.activeTab) {
+            DialerTab.KEYPAD -> {
+                _uiState.update {
+                    it.copy(
+                        dialedNumber = "",
+                        keypadMatches = emptyList(),
+                        selectedKeypadMatchIndex = null,
+                        isNewContactButtonFocused = false,
+                    )
+                }
+            }
+            DialerTab.CONTACTS -> {
+                multiTapCommitJob?.cancel()
+                _uiState.update { s ->
+                    val filtered = T9Matcher.filterByText(s.allContacts, "")
+                    s.copy(
+                        contactSearchCommitted = "",
+                        pendingMultiTapKey = null,
+                        pendingMultiTapIndex = 0,
+                        pendingMultiTapCandidates = emptyList(),
+                        filteredContacts = filtered,
+                        selectedContactIndex = 0,
+                    )
+                }
+            }
+            DialerTab.RECENTS -> {
+                if (state.isRecentsSelectionMode) {
+                    exitRecentsSelectionMode()
+                    return
+                }
+                recentMultiTapCommitJob?.cancel()
+                _uiState.update { s ->
+                    s.copy(
+                        recentSearchCommitted = "",
+                        pendingRecentMultiTapKey = null,
+                        pendingRecentMultiTapIndex = 0,
+                        pendingRecentMultiTapCandidates = emptyList(),
+                        filteredRecentCalls = s.recentCalls,
+                        selectedRecentIndex = 0,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onMoveSelectionUp() {
+        val state = _uiState.value
+        if (state.deleteContactConfirmation != null) {
+            _uiState.update { s ->
+                s.copy(
+                    deleteContactConfirmation = s.deleteContactConfirmation?.copy(
+                        focusedButtonIndex = if (s.deleteContactConfirmation.focusedButtonIndex == 0) 1 else 0
+                    )
+                )
+            }
+            return
+        }
+        if (state.contactEditDraft != null) {
+            val fields = EditContactField.entries
+            val curIdx = fields.indexOf(state.contactEditDraft.activeField)
+            if (curIdx > 0) {
+                selectEditField(fields[curIdx - 1])
+            }
+            return
+        }
+        if (state.newContactDraft != null) {
+            val fields = NewContactField.entries
+            val curIdx = fields.indexOf(state.newContactDraft.activeField)
+            if (curIdx > 0) {
+                selectNewContactField(fields[curIdx - 1])
+            }
+            return
+        }
+        if (state.activeContactDialog != null) {
+            val upper = state.upperDialogActions
+            if (upper.isNotEmpty()) {
+                _uiState.update { s ->
+                    val next = when (s.selectedDialogAction) {
+                        ContactDialogAction.CALL,
+                        ContactDialogAction.CLOSE -> upper.last()
+                        else -> {
+                            val idx = upper.indexOf(s.selectedDialogAction)
+                            if (idx > 0) upper[idx - 1] else upper.first()
+                        }
+                    }
+                    s.copy(selectedDialogAction = next)
+                }
+            }
+            return
+        }
+
+        when (state.activeTab) {
+            DialerTab.CONTACTS -> {
+                commitPendingMultiTap()
+                val cur = _uiState.value
+                if (cur.filteredContacts.isEmpty()) return
+                _uiState.update { s ->
+                    s.copy(selectedContactIndex = (s.selectedContactIndex - 1).coerceAtLeast(0))
+                }
+            }
+            DialerTab.RECENTS -> {
+                commitRecentPendingMultiTap()
+                val cur = _uiState.value
+                if (cur.filteredRecentCalls.isEmpty()) return
+                _uiState.update { s ->
+                    s.copy(selectedRecentIndex = (s.selectedRecentIndex - 1).coerceAtLeast(0))
+                }
+            }
+            DialerTab.KEYPAD -> {
+                if (state.keypadMatches.isNotEmpty()) {
+                    _uiState.update { s ->
+                        when {
+                            s.selectedKeypadMatchIndex == null -> {
+                                s.copy(
+                                    selectedKeypadMatchIndex = s.keypadMatches.lastIndex,
+                                    isNewContactButtonFocused = false,
+                                )
+                            }
+                            s.selectedKeypadMatchIndex == 0 -> {
+                                s.copy(
+                                    selectedKeypadMatchIndex = null,
+                                    isNewContactButtonFocused = s.canCreateNewContactFromDialer,
+                                )
+                            }
+                            else -> s.copy(
+                                selectedKeypadMatchIndex = s.selectedKeypadMatchIndex - 1,
+                                isNewContactButtonFocused = false,
+                            )
+                        }
+                    }
+                } else if (state.canCreateNewContactFromDialer) {
+                    _uiState.update { s ->
+                        s.copy(isNewContactButtonFocused = !s.isNewContactButtonFocused)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onMoveSelectionDown() {
+        val state = _uiState.value
+        if (state.deleteContactConfirmation != null) {
+            _uiState.update { s ->
+                s.copy(
+                    deleteContactConfirmation = s.deleteContactConfirmation?.copy(
+                        focusedButtonIndex = if (s.deleteContactConfirmation.focusedButtonIndex == 0) 1 else 0
+                    )
+                )
+            }
+            return
+        }
+        if (state.contactEditDraft != null) {
+            val fields = EditContactField.entries
+            val curIdx = fields.indexOf(state.contactEditDraft.activeField)
+            if (curIdx < fields.lastIndex) {
+                selectEditField(fields[curIdx + 1])
+            }
+            return
+        }
+        if (state.newContactDraft != null) {
+            val fields = NewContactField.entries
+            val curIdx = fields.indexOf(state.newContactDraft.activeField)
+            if (curIdx < fields.lastIndex) {
+                selectNewContactField(fields[curIdx + 1])
+            }
+            return
+        }
+        if (state.activeContactDialog != null) {
+            val upper = state.upperDialogActions
+            _uiState.update { s ->
+                val idx = upper.indexOf(s.selectedDialogAction)
+                val next = when {
+                    idx in 0 until upper.lastIndex -> upper[idx + 1]
+                    idx == upper.lastIndex -> ContactDialogAction.CALL
+                    else -> s.selectedDialogAction
+                }
+                s.copy(selectedDialogAction = next)
+            }
+            return
+        }
+
+        when (state.activeTab) {
+            DialerTab.CONTACTS -> {
+                commitPendingMultiTap()
+                val cur = _uiState.value
+                if (cur.filteredContacts.isEmpty()) return
+                _uiState.update { s ->
+                    s.copy(
+                        selectedContactIndex = (s.selectedContactIndex + 1).coerceAtMost(s.filteredContacts.lastIndex)
+                    )
+                }
+            }
+            DialerTab.RECENTS -> {
+                commitRecentPendingMultiTap()
+                val cur = _uiState.value
+                if (cur.filteredRecentCalls.isEmpty()) return
+                _uiState.update { s ->
+                    s.copy(
+                        selectedRecentIndex = (s.selectedRecentIndex + 1).coerceAtMost(s.filteredRecentCalls.lastIndex)
+                    )
+                }
+            }
+            DialerTab.KEYPAD -> {
+                if (state.keypadMatches.isNotEmpty()) {
+                    _uiState.update { s ->
+                        when {
+                            s.isNewContactButtonFocused -> s.copy(
+                                isNewContactButtonFocused = false,
+                                selectedKeypadMatchIndex = 0,
+                            )
+                            s.selectedKeypadMatchIndex == null -> {
+                                if (s.canCreateNewContactFromDialer) {
+                                    s.copy(isNewContactButtonFocused = true)
+                                } else {
+                                    s.copy(selectedKeypadMatchIndex = 0)
+                                }
+                            }
+                            s.selectedKeypadMatchIndex == s.keypadMatches.lastIndex -> s.copy(
+                                selectedKeypadMatchIndex = null,
+                                isNewContactButtonFocused = false,
+                            )
+                            else -> s.copy(
+                                selectedKeypadMatchIndex = s.selectedKeypadMatchIndex + 1,
+                            )
+                        }
+                    }
+                } else if (state.canCreateNewContactFromDialer) {
+                    _uiState.update { s ->
+                        s.copy(isNewContactButtonFocused = !s.isNewContactButtonFocused)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onCallActionPressed() {
+        val state = _uiState.value
+        if (state.deleteContactConfirmation != null) return
+        if (state.contactEditDraft != null) {
+            saveEditedContact()
+            return
+        }
+        if (state.newContactDraft != null) {
+            saveNewContact()
+            return
+        }
+
+        commitPendingMultiTap()
+        commitRecentPendingMultiTap()
+        val updatedState = _uiState.value
+
+        updatedState.activeContactDialog?.let { contact ->
+            dismissContactDialog()
+            initiateCall(contact.phoneNumber, contact.displayName)
+            return
+        }
+
+        when (updatedState.activeTab) {
+            DialerTab.CONTACTS -> {
+                val highlighted = updatedState.selectedContact
+                if (highlighted != null) {
+                    initiateCall(highlighted.phoneNumber, highlighted.displayName)
+                } else if (!updatedState.hasContactsPermission) {
+                    _events.tryEmit(DialerEvent.RequestAllPermissions)
+                }
+            }
+            DialerTab.RECENTS -> {
+                if (updatedState.isRecentsSelectionMode) return
+                val highlighted = updatedState.selectedRecentCall
+                if (highlighted != null && highlighted.phoneNumber.isNotBlank()) {
+                    initiateCall(highlighted.phoneNumber, highlighted.displayName)
+                } else if (!updatedState.hasCallLogPermission) {
+                    _events.tryEmit(DialerEvent.RequestAllPermissions)
+                }
+            }
+            DialerTab.KEYPAD -> {
+                val highlightedT9 = updatedState.selectedKeypadContact
+                when {
+                    highlightedT9 != null -> {
+                        initiateCall(highlightedT9.phoneNumber, highlightedT9.displayName)
+                    }
+                    updatedState.dialedNumber.isNotBlank() -> {
+                        initiateCall(updatedState.dialedNumber, updatedState.dialedNumber)
+                    }
+                    updatedState.lastDialedNumber.isNotBlank() -> {
+                        _uiState.update { s ->
+                            val matches = T9Matcher.filterAndRank(s.allContacts, s.lastDialedNumber)
+                            s.copy(
+                                dialedNumber = s.lastDialedNumber,
+                                keypadMatches = matches,
+                                selectedKeypadMatchIndex = null,
+                            )
+                        }
+                    }
+                    updatedState.recentCalls.isNotEmpty() && updatedState.recentCalls.first().phoneNumber.isNotBlank() -> {
+                        val lastNum = updatedState.recentCalls.first().normalizedNumber
+                        _uiState.update { s ->
+                            val matches = T9Matcher.filterAndRank(s.allContacts, lastNum)
+                            s.copy(
+                                dialedNumber = lastNum,
+                                keypadMatches = matches,
+                                selectedKeypadMatchIndex = null,
+                            )
+                        }
+                    }
+                    else -> {
+                        showStatusBanner("Digita un numero o vai su Contatti")
+                    }
+                }
+            }
+        }
+    }
+
+    fun onCenterOkPressed() {
+        val state = _uiState.value
+
+        state.deleteContactConfirmation?.let { confirmation ->
+            if (confirmation.focusedButtonIndex == 1) {
+                confirmDeleteContact()
+            } else {
+                dismissDeleteConfirmation()
+            }
+            return
+        }
+
+        state.contactEditDraft?.let { draft ->
+            if (draft.pendingKey != null) {
+                commitEditPendingMultiTap()
+                return
+            }
+            when (draft.activeField) {
+                EditContactField.FIRST_NAME -> selectEditField(EditContactField.LAST_NAME)
+                EditContactField.LAST_NAME -> selectEditField(EditContactField.PHONE_NUMBER)
+                EditContactField.PHONE_NUMBER -> selectEditField(EditContactField.FAVORITE)
+                EditContactField.FAVORITE -> toggleEditContactFavorite()
+                EditContactField.ACTIONS -> {
+                    if (draft.focusedButtonIndex == 0) {
+                        saveEditedContact()
+                    } else {
+                        dismissContactEdit()
+                    }
+                }
+            }
+            return
+        }
+
+        state.newContactDraft?.let { draft ->
+            if (draft.pendingKey != null) {
+                commitDraftPendingMultiTap()
+                return
+            }
+            when (draft.activeField) {
+                NewContactField.NAME -> saveNewContact()
+                NewContactField.FAVORITE -> toggleNewContactFavorite()
+                NewContactField.ACTIONS -> {
+                    if (draft.focusedButtonIndex == 0) {
+                        saveNewContact()
+                    } else {
+                        dismissNewContactDraft()
+                    }
+                }
+            }
+            return
+        }
+
+        if (state.activeContactDialog != null) {
+            executeDialogAction(state.selectedDialogAction)
+            return
+        }
+
+        when (state.activeTab) {
+            DialerTab.CONTACTS -> {
+                if (state.pendingMultiTapKey != null) {
+                    commitPendingMultiTap()
+                    return
+                }
+                if (!state.hasContactsPermission) {
+                    _events.tryEmit(DialerEvent.RequestAllPermissions)
+                    return
+                }
+                state.selectedContact?.let { openContactDialog(it) }
+            }
+            DialerTab.RECENTS -> {
+                if (state.isRecentsSelectionMode) {
+                    toggleRecentSelectionAt(state.selectedRecentIndex)
+                    return
+                }
+                if (state.pendingRecentMultiTapKey != null) {
+                    commitRecentPendingMultiTap()
+                    return
+                }
+                if (!state.hasCallLogPermission) {
+                    _events.tryEmit(DialerEvent.RequestAllPermissions)
+                    return
+                }
+                state.selectedRecentCall?.let { recent ->
+                    if (recent.phoneNumber.isNotBlank()) {
+                        openContactDialog(resolveRecentContact(recent))
+                    }
+                }
+            }
+            DialerTab.KEYPAD -> {
+                when {
+                    state.isNewContactButtonFocused && state.canCreateNewContactFromDialer -> {
+                        openNewContactFromDialer()
+                    }
+                    state.selectedKeypadContact != null -> openContactDialog(state.selectedKeypadContact!!)
+                    state.dialedNumber.isNotBlank() -> initiateCall(state.dialedNumber, state.dialedNumber)
+                }
+            }
+        }
+    }
+
+    fun openContactDialog(contact: Contact) {
+        commitPendingMultiTap()
+        commitRecentPendingMultiTap()
+        _uiState.update {
+            it.copy(
+                activeContactDialog = contact,
+                selectedDialogAction = ContactDialogAction.EDIT,
+            )
+        }
+    }
+
+    fun dismissContactDialog() {
+        _uiState.update {
+            it.copy(
+                activeContactDialog = null,
+                selectedDialogAction = ContactDialogAction.EDIT,
+            )
+        }
+    }
+
+    fun executeDialogAction(action: ContactDialogAction) {
+        val contact = _uiState.value.activeContactDialog ?: return
+        dismissContactDialog()
+        when (action) {
+            ContactDialogAction.CALL -> initiateCall(contact.phoneNumber, contact.displayName)
+            ContactDialogAction.EDIT -> openEditContact(contact)
+            ContactDialogAction.SEND_SMS -> {
+                _events.tryEmit(DialerEvent.OpenSms(contact.phoneNumber))
+            }
+            ContactDialogAction.DELETE -> openDeleteConfirmation(contact)
+            ContactDialogAction.CLOSE -> Unit
+        }
+    }
+
+    fun initiateCall(phoneNumber: String, displayLabel: String) {
+        val cleaned = T9Matcher.normalizePhoneNumber(phoneNumber).ifBlank { phoneNumber.trim() }
+        if (cleaned.isBlank()) return
+
+        _uiState.update { it.copy(lastDialedNumber = cleaned) }
+        if (_uiState.value.hasCallPermission) {
+            _events.tryEmit(DialerEvent.PlaceCall(cleaned, displayLabel))
+        } else {
+            _events.tryEmit(DialerEvent.RequestCallPermissionThenCall(cleaned, displayLabel))
+        }
+    }
+
+    fun requestPermissions() {
+        _events.tryEmit(DialerEvent.RequestAllPermissions)
+    }
+
+    fun requestDefaultDialer() {
+        _events.tryEmit(DialerEvent.RequestDefaultDialer)
+    }
+
+    fun openActiveCall() {
+        _events.tryEmit(DialerEvent.OpenActiveCall)
+    }
+
+    fun showStatusBanner(message: String) {
+        bannerClearJob?.cancel()
+        _uiState.update { it.copy(statusBanner = message) }
+        bannerClearJob = viewModelScope.launch {
+            delay(2600)
+            _uiState.update { it.copy(statusBanner = null) }
+        }
+    }
+
+    private fun flashKey(char: Char) {
+        keyFlashJob?.cancel()
+        _uiState.update { it.copy(lastPressedKeyChar = char) }
+        keyFlashJob = viewModelScope.launch {
+            delay(160)
+            _uiState.update { it.copy(lastPressedKeyChar = null) }
+        }
+    }
+
+    fun handleHardwareKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean {
+        if (action == KeyEvent.ACTION_UP) {
+            if (keyCode == KeyEvent.KEYCODE_0 || keyCode == KeyEvent.KEYCODE_NUMPAD_0) {
+                zeroLongPressConverted = false
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            ) {
+                centerLongPressHandled = false
+            }
+            return consumedDownKeys.remove(keyCode)
+        }
+
+        if (action != KeyEvent.ACTION_DOWN) {
+            return false
+        }
+
+        val handled = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                onMoveSelectionUp()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                onMoveSelectionDown()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (repeatCount == 0) {
+                    val state = _uiState.value
+                    when {
+                        state.deleteContactConfirmation != null -> {
+                            _uiState.update { s ->
+                                s.copy(deleteContactConfirmation = s.deleteContactConfirmation?.copy(focusedButtonIndex = 0))
+                            }
+                        }
+                        state.contactEditDraft != null -> {
+                            commitEditPendingMultiTap()
+                            when (state.contactEditDraft.activeField) {
+                                EditContactField.FAVORITE -> toggleEditContactFavorite()
+                                EditContactField.ACTIONS -> {
+                                    _uiState.update { s ->
+                                        s.copy(contactEditDraft = s.contactEditDraft?.copy(focusedButtonIndex = 1))
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                        state.newContactDraft != null -> {
+                            commitDraftPendingMultiTap()
+                            if (state.newContactDraft.activeField == NewContactField.FAVORITE) {
+                                toggleNewContactFavorite()
+                            } else {
+                                _uiState.update { s ->
+                                    s.copy(
+                                        newContactDraft = s.newContactDraft?.copy(
+                                            activeField = NewContactField.ACTIONS,
+                                            focusedButtonIndex = 1,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        state.activeContactDialog != null -> {
+                            if (state.selectedDialogAction == ContactDialogAction.CALL) {
+                                _uiState.update { s ->
+                                    s.copy(selectedDialogAction = ContactDialogAction.CLOSE)
+                                }
+                            }
+                        }
+                        state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
+                        else -> moveTabLeft()
+                    }
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (repeatCount == 0) {
+                    val state = _uiState.value
+                    when {
+                        state.deleteContactConfirmation != null -> {
+                            _uiState.update { s ->
+                                s.copy(deleteContactConfirmation = s.deleteContactConfirmation?.copy(focusedButtonIndex = 1))
+                            }
+                        }
+                        state.contactEditDraft != null -> {
+                            commitEditPendingMultiTap()
+                            when (state.contactEditDraft.activeField) {
+                                EditContactField.FAVORITE -> toggleEditContactFavorite()
+                                EditContactField.ACTIONS -> {
+                                    _uiState.update { s ->
+                                        s.copy(contactEditDraft = s.contactEditDraft?.copy(focusedButtonIndex = 0))
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                        state.newContactDraft != null -> {
+                            commitDraftPendingMultiTap()
+                            if (state.newContactDraft.activeField == NewContactField.FAVORITE) {
+                                toggleNewContactFavorite()
+                            } else {
+                                _uiState.update { s ->
+                                    s.copy(
+                                        newContactDraft = s.newContactDraft?.copy(
+                                            activeField = NewContactField.ACTIONS,
+                                            focusedButtonIndex = 0,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        state.activeContactDialog != null -> {
+                            if (state.selectedDialogAction == ContactDialogAction.CLOSE) {
+                                _uiState.update { s ->
+                                    s.copy(selectedDialogAction = ContactDialogAction.CALL)
+                                }
+                            }
+                        }
+                        state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
+                        else -> moveTabRight()
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_CALL -> {
+                if (repeatCount == 0) {
+                    onCallActionPressed()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (repeatCount == 0) {
+                    centerLongPressHandled = false
+                    onCenterOkPressed()
+                } else if (repeatCount >= 1 && !centerLongPressHandled) {
+                    val state = _uiState.value
+                    if (state.activeTab == DialerTab.RECENTS &&
+                        !state.isRecentsSelectionMode &&
+                        state.filteredRecentCalls.isNotEmpty() &&
+                        state.deleteContactConfirmation == null &&
+                        state.contactEditDraft == null &&
+                        state.newContactDraft == null
+                    ) {
+                        centerLongPressHandled = true
+                        enterRecentsSelectionMode(state.selectedRecentIndex)
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_SOFT_LEFT,
+            KeyEvent.KEYCODE_MENU -> {
+                if (repeatCount == 0) {
+                    val state = _uiState.value
+                    when {
+                        state.deleteContactConfirmation != null -> confirmDeleteContact()
+                        state.contactEditDraft != null -> saveEditedContact()
+                        state.newContactDraft != null -> saveNewContact()
+                        state.activeContactDialog != null -> dismissContactDialog()
+                        state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> deleteSelectedRecents()
+                        state.activeTab == DialerTab.KEYPAD && state.canCreateNewContactFromDialer ->
+                            openNewContactFromDialer()
+                        state.activeTab == DialerTab.CONTACTS && state.selectedContact != null ->
+                            openContactDialog(state.selectedContact!!)
+                        state.activeTab == DialerTab.RECENTS && state.selectedRecentCall != null -> {
+                            val recent = state.selectedRecentCall!!
+                            if (recent.phoneNumber.isNotBlank()) {
+                                openContactDialog(resolveRecentContact(recent))
+                            }
+                        }
+                        else -> {
+                            val tabs = DialerTab.entries
+                            val nextIdx = (tabs.indexOf(state.activeTab) + 1) % tabs.size
+                            selectTab(tabs[nextIdx])
+                        }
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_DEL,
+            KeyEvent.KEYCODE_FORWARD_DEL,
+            KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (repeatCount == 0) {
+                    onBackspace()
+                } else if (repeatCount == 3) {
+                    onClearAll()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_CLEAR -> {
+                if (repeatCount == 0) {
+                    onClearAll()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_BACK -> handleBackKey(repeatCount)
+
+            KeyEvent.KEYCODE_ENDCALL -> {
+                val state = _uiState.value
+                when {
+                    state.deleteContactConfirmation != null -> {
+                        if (repeatCount == 0) dismissDeleteConfirmation()
+                        true
+                    }
+                    state.contactEditDraft != null -> {
+                        if (repeatCount == 0) dismissContactEdit()
+                        true
+                    }
+                    state.newContactDraft != null -> {
+                        if (repeatCount == 0) dismissNewContactDraft()
+                        true
+                    }
+                    state.activeContactDialog != null -> {
+                        if (repeatCount == 0) dismissContactDialog()
+                        true
+                    }
+                    state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {
+                        if (repeatCount == 0) exitRecentsSelectionMode()
+                        true
+                    }
+                    state.activeTab == DialerTab.KEYPAD && state.dialedNumber.isNotEmpty() -> {
+                        if (repeatCount == 0) onClearAll()
+                        true
+                    }
+                    state.activeTab == DialerTab.CONTACTS && state.contactFilterQuery.isNotEmpty() -> {
+                        if (repeatCount == 0) onClearAll()
+                        true
+                    }
+                    state.activeTab == DialerTab.RECENTS && state.recentFilterQuery.isNotEmpty() -> {
+                        if (repeatCount == 0) onClearAll()
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            KeyEvent.KEYCODE_0,
+            KeyEvent.KEYCODE_NUMPAD_0 -> {
+                if (repeatCount == 0) {
+                    zeroLongPressConverted = false
+                    onDigitPressed('0')
+                } else if (repeatCount >= 1 && !zeroLongPressConverted) {
+                    zeroLongPressConverted = true
+                    onLongPressZero()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> handleSinglePressDigit('1', repeatCount)
+            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> handleSinglePressDigit('2', repeatCount)
+            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> handleSinglePressDigit('3', repeatCount)
+            KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> handleSinglePressDigit('4', repeatCount)
+            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> handleSinglePressDigit('5', repeatCount)
+            KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> handleSinglePressDigit('6', repeatCount)
+            KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> handleSinglePressDigit('7', repeatCount)
+            KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> handleSinglePressDigit('8', repeatCount)
+            KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> handleSinglePressDigit('9', repeatCount)
+            KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_NUMPAD_MULTIPLY -> handleSinglePressDigit('*', repeatCount)
+            KeyEvent.KEYCODE_POUND -> handleSinglePressDigit('#', repeatCount)
+            KeyEvent.KEYCODE_PLUS -> handleSinglePressDigit('+', repeatCount)
+
+            else -> false
+        }
+
+        if (handled) {
+            consumedDownKeys.add(keyCode)
+        }
+        return handled
+    }
+
+    private fun handleSinglePressDigit(digit: Char, repeatCount: Int): Boolean {
+        if (repeatCount == 0) {
+            onDigitPressed(digit)
+        }
+        return true
+    }
+
+    private fun handleBackKey(repeatCount: Int): Boolean {
+        val state = _uiState.value
+        val draft = state.newContactDraft
+        return when {
+            state.deleteContactConfirmation != null -> {
+                if (repeatCount == 0) dismissDeleteConfirmation()
+                true
+            }
+            state.contactEditDraft != null -> {
+                val editDraft = state.contactEditDraft
+                val hasActiveContent = when (editDraft.activeField) {
+                    EditContactField.FIRST_NAME -> editDraft.firstNameDisplay.isNotEmpty()
+                    EditContactField.LAST_NAME -> editDraft.lastNameDisplay.isNotEmpty()
+                    EditContactField.PHONE_NUMBER -> editDraft.phoneNumber.isNotEmpty()
+                    EditContactField.FAVORITE,
+                    EditContactField.ACTIONS -> false
+                }
+                if (hasActiveContent) {
+                    if (repeatCount == 0) handleEditBackspace()
+                    else if (repeatCount == 3) clearEditField(editDraft.activeField)
+                } else {
+                    if (repeatCount == 0) dismissContactEdit()
+                }
+                true
+            }
+            draft != null -> {
+                if (draft.activeField == NewContactField.NAME && draft.fullName.isNotEmpty()) {
+                    if (repeatCount == 0) handleDraftBackspace()
+                    else if (repeatCount == 3) onClearAll()
+                } else {
+                    if (repeatCount == 0) dismissNewContactDraft()
+                }
+                true
+            }
+            state.activeContactDialog != null -> {
+                if (repeatCount == 0) dismissContactDialog()
+                true
+            }
+            state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {
+                if (repeatCount == 0) exitRecentsSelectionMode()
+                true
+            }
+            state.activeTab == DialerTab.CONTACTS && state.contactFilterQuery.isNotEmpty() -> {
+                if (repeatCount == 0) onBackspace()
+                else if (repeatCount == 3) onClearAll()
+                true
+            }
+            state.activeTab == DialerTab.RECENTS && state.recentFilterQuery.isNotEmpty() -> {
+                if (repeatCount == 0) onBackspace()
+                else if (repeatCount == 3) onClearAll()
+                true
+            }
+            state.activeTab == DialerTab.KEYPAD && state.dialedNumber.isNotEmpty() -> {
+                if (repeatCount == 0) onBackspace()
+                else if (repeatCount == 3) onClearAll()
+                true
+            }
+            state.activeTab == DialerTab.RECENTS -> {
+                if (repeatCount == 0) selectTab(DialerTab.CONTACTS)
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun resolveRecentContact(recent: RecentCall): Contact {
+        return PhoneCallHelper.findContactByNumber(_uiState.value.allContacts, recent.phoneNumber)
+            ?: recent.toTransientContact()
+    }
+
+    private fun RecentCall.toTransientContact(): Contact = Contact(
+        id = "recent_$id",
+        contactId = -1L,
+        displayName = displayName.ifBlank { phoneNumber },
+        phoneNumber = phoneNumber,
+        normalizedNumber = normalizedNumber,
+        phoneType = PhoneType.OTHER,
+        initials = T9Matcher.computeInitials(displayName.ifBlank { phoneNumber }),
+    )
+
+    private fun clampIndex(index: Int, size: Int): Int {
+        return if (size <= 0) 0 else index.coerceIn(0, size - 1)
+    }
+
+    companion object {
+        const val MULTI_TAP_TIMEOUT_MS = 850L
+        const val DELETE_CONFIRM_SECONDS = 5
+        private const val MAX_CONTACT_QUERY_LENGTH = 28
+        private const val MAX_CONTACT_NAME_LENGTH = 40
+    }
+
+    class Factory(private val repository: ContactsRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return DialerViewModel(repository) as T
+        }
+    }
+}

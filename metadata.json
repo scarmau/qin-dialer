@@ -1,0 +1,6 @@
+{
+  "name": "Qin Dialer",
+  "description": "Dialer telefonico e rubrica ottimizzati per tastierino fisico T9 e navigazione con tasti direzionali su dispositivi come Qin F25.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

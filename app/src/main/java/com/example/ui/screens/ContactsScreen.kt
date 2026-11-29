@@ -1,0 +1,666 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.Contact
+import com.example.ui.DialerUiState
+import com.example.ui.components.ContactRow
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
+import kotlin.math.abs
+
+@Composable
+fun ContactsScreen(
+    state: DialerUiState,
+    onSelectIndex: (Int) -> Unit,
+    onOpenContactMenu: (Int) -> Unit,
+    onCallContact: (Contact) -> Unit,
+    onPickMultiTapCandidate: (Int) -> Unit,
+    onClearFilter: () -> Unit,
+    onRefresh: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val favoriteContacts = if (state.contactFilterQuery.isEmpty()) {
+        state.filteredContacts.filter { it.contact.isStarred }
+    } else {
+        emptyList()
+    }
+    val regularContacts = if (favoriteContacts.isNotEmpty()) {
+        state.filteredContacts.filter { !it.contact.isStarred }
+    } else {
+        state.filteredContacts
+    }
+    val showFavoriteSections = favoriteContacts.isNotEmpty()
+    val favoriteCount = favoriteContacts.size
+
+    LaunchedEffect(state.selectedContactIndex, state.filteredContacts.size, showFavoriteSections, favoriteCount) {
+        val idx = state.selectedContactIndex
+        if (state.filteredContacts.isNotEmpty() && idx in state.filteredContacts.indices) {
+            val targetLazyIndex = if (!showFavoriteSections) {
+                idx
+            } else if (idx < favoriteCount) {
+                idx + 1 // Offset by "Preferiti" section header
+            } else {
+                idx + 2 // Offset by "Preferiti" + "Tutti i contatti" headers
+            }
+
+            if (idx == 0) {
+                listState.scrollToItem(index = 0, scrollOffset = 0)
+                return@LaunchedEffect
+            }
+
+            val layoutInfo = listState.layoutInfo
+            val visibleItems = layoutInfo.visibleItemsInfo
+            val viewportStart = layoutInfo.viewportStartOffset
+            val viewportEnd = layoutInfo.viewportEndOffset
+            val viewportHeight = (viewportEnd - viewportStart).coerceAtLeast(0)
+            val itemInfo = visibleItems.firstOrNull { it.index == targetLazyIndex }
+
+            if (itemInfo != null && viewportHeight > 0) {
+                val itemCenter = itemInfo.offset + itemInfo.size / 2
+                val viewportCenter = viewportStart + viewportHeight / 2
+                val delta = (itemCenter - viewportCenter).toFloat()
+                if (abs(delta) > 4f) {
+                    if ((delta > 0f && listState.canScrollForward) || (delta < 0f && listState.canScrollBackward)) {
+                        listState.animateScrollBy(delta)
+                    }
+                }
+            } else {
+                val estimatedItemHeight = visibleItems.firstOrNull()?.size ?: 0
+                val centerOffset = ((viewportHeight - estimatedItemHeight) / 2).coerceAtLeast(0)
+                listState.scrollToItem(index = targetLazyIndex, scrollOffset = -centerOffset)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 560.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            ContactsSearchBar(
+                committedText = state.contactSearchCommitted,
+                pendingChar = state.pendingMultiTapChar,
+                selectedIndex = state.selectedContactIndex,
+                totalCount = state.filteredContacts.size,
+                hasPermission = state.hasContactsPermission,
+                onClearFilter = onClearFilter,
+                onRefresh = onRefresh,
+            )
+
+            // Compact inline multi-tap letter picker strip (visible only while cycling a key)
+            AnimatedVisibility(
+                visible = state.pendingMultiTapCandidates.isNotEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                MultiTapCandidateStrip(
+                    activeKey = state.pendingMultiTapKey,
+                    candidates = state.pendingMultiTapCandidates,
+                    selectedIndex = state.pendingMultiTapIndex,
+                    onPickCandidate = onPickMultiTapCandidate,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                when {
+                    !state.hasContactsPermission -> {
+                        PermissionRequiredCard(
+                            onGrantClick = onRequestPermissions,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                    state.isLoadingContacts && state.allContacts.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    state.filteredContacts.isEmpty() -> {
+                        EmptyContactsCard(
+                            query = state.contactFilterQuery,
+                            onClearFilter = onClearFilter,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("contacts_lazy_list"),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
+                        ) {
+                            if (showFavoriteSections) {
+                                item(key = "section_favorites") {
+                                    ContactsSectionHeader(
+                                        title = stringResource(R.string.contacts_section_favorites),
+                                        isFavorites = true,
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = favoriteContacts,
+                                    key = { _, item -> "contact_${item.contact.id}" },
+                                ) { index, match ->
+                                    val isSelected = index == state.selectedContactIndex
+                                    ContactRow(
+                                        match = match,
+                                        isSelected = isSelected,
+                                        compact = false,
+                                        onSelect = {
+                                            if (isSelected) {
+                                                onOpenContactMenu(index)
+                                            } else {
+                                                onSelectIndex(index)
+                                            }
+                                        },
+                                        onCall = { onCallContact(match.contact) },
+                                    )
+                                }
+                                if (regularContacts.isNotEmpty()) {
+                                    item(key = "section_all_contacts") {
+                                        ContactsSectionHeader(
+                                            title = stringResource(R.string.contacts_section_all),
+                                            isFavorites = false,
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = regularContacts,
+                                        key = { _, item -> "contact_${item.contact.id}" },
+                                    ) { localIndex, match ->
+                                        val globalIndex = favoriteCount + localIndex
+                                        val isSelected = globalIndex == state.selectedContactIndex
+                                        ContactRow(
+                                            match = match,
+                                            isSelected = isSelected,
+                                            compact = false,
+                                            onSelect = {
+                                                if (isSelected) {
+                                                    onOpenContactMenu(globalIndex)
+                                                } else {
+                                                    onSelectIndex(globalIndex)
+                                                }
+                                            },
+                                            onCall = { onCallContact(match.contact) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = state.filteredContacts,
+                                    key = { _, item -> "contact_${item.contact.id}" },
+                                ) { index, match ->
+                                    val isSelected = index == state.selectedContactIndex
+                                    ContactRow(
+                                        match = match,
+                                        isSelected = isSelected,
+                                        compact = false,
+                                        onSelect = {
+                                            if (isSelected) {
+                                                onOpenContactMenu(index)
+                                            } else {
+                                                onSelectIndex(index)
+                                            }
+                                        },
+                                        onCall = { onCallContact(match.contact) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactsSectionHeader(
+    title: String,
+    isFavorites: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = 4.dp,
+                end = 4.dp,
+                top = if (isFavorites) 2.dp else 8.dp,
+                bottom = 2.dp,
+            )
+            .testTag(if (isFavorites) "contacts_favorites_header" else "contacts_all_header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (isFavorites) {
+            Icon(
+                imageVector = Icons.Filled.Star,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            fontFamily = SpaceGroteskFontFamily,
+            fontSize = 14.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = if (isFavorites) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 1.dp,
+            color = if (isFavorites) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ContactsSearchBar(
+    committedText: String,
+    pendingChar: Char?,
+    selectedIndex: Int,
+    totalCount: Int,
+    hasPermission: Boolean,
+    onClearFilter: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val hasQuery = committedText.isNotEmpty() || pendingChar != null
+    val pendingBg = MaterialTheme.colorScheme.secondaryContainer
+    val pendingFg = MaterialTheme.colorScheme.secondary
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .testTag("contacts_filter_bar"),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (hasQuery) 1.5.dp else 1.dp,
+            color = if (pendingChar != null) {
+                MaterialTheme.colorScheme.secondary
+            } else if (hasQuery) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = if (hasQuery) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp),
+            )
+
+            if (hasQuery) {
+                val annotated = buildAnnotatedString {
+                    append(committedText)
+                    if (pendingChar != null) {
+                        val displayPending = if (pendingChar == ' ') "␣" else pendingChar.toString()
+                        withStyle(
+                            SpanStyle(
+                                color = pendingFg,
+                                background = pendingBg,
+                                fontWeight = FontWeight.ExtraBold,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        ) {
+                            append(displayPending)
+                        }
+                    }
+                }
+                Text(
+                    text = annotated,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("contacts_search_query_text"),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.contacts_search_placeholder),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (totalCount > 0) {
+                Text(
+                    text = stringResource(R.string.contacts_count_format, selectedIndex + 1, totalCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+
+            if (hasQuery) {
+                IconButton(
+                    onClick = onClearFilter,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("clear_contacts_filter_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.cd_clear_filter),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else if (hasPermission) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("refresh_contacts_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.cd_refresh_contacts),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiTapCandidateStrip(
+    activeKey: Char?,
+    candidates: List<Char>,
+    selectedIndex: Int,
+    onPickCandidate: (Int) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("multitap_candidate_strip"),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (activeKey != null) {
+                Text(
+                    text = "$activeKey:",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            candidates.forEachIndexed { idx, ch ->
+                val isCurrent = idx == selectedIndex
+                val label = if (ch == ' ') "␣" else ch.toString()
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (isCurrent) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                        )
+                        .clickable { onPickCandidate(idx) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("multitap_candidate_$idx"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.onSecondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRequiredCard(
+    onGrantClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .testTag("contacts_permission_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Contacts,
+                contentDescription = stringResource(R.string.cd_contact_icon),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(
+                text = stringResource(R.string.contacts_permission_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(R.string.contacts_permission_rationale),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                onClick = onGrantClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("grant_permissions_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.contacts_permission_grant),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyContactsCard(
+    query: String,
+    onClearFilter: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .testTag("contacts_empty_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Contacts,
+                contentDescription = stringResource(R.string.cd_contact_icon),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(30.dp),
+            )
+            Text(
+                text = if (query.isNotEmpty()) {
+                    stringResource(R.string.contacts_no_match_title, query)
+                } else {
+                    stringResource(R.string.contacts_empty_title)
+                },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = if (query.isNotEmpty()) {
+                    stringResource(R.string.contacts_no_match_subtitle)
+                } else {
+                    stringResource(R.string.contacts_empty_subtitle)
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClick = if (query.isNotEmpty()) onClearFilter else onRefresh)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = if (query.isNotEmpty()) {
+                        stringResource(R.string.contacts_clear_filter)
+                    } else {
+                        stringResource(R.string.contacts_reload)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
