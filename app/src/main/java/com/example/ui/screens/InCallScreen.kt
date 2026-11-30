@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -136,39 +137,55 @@ fun InCallScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top caller identity (extra-large name up to 2 lines + larger phone number + clear status)
+            // Caller identity centered nicely toward the middle-lower upper space when keypad is closed
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (isCompact || state.isKeypadVisible) 4.dp else 14.dp),
+                    .then(
+                        if (!state.isKeypadVisible) {
+                            Modifier
+                                .weight(1f)
+                                .padding(top = if (isUltraTight) 14.dp else 24.dp)
+                        } else {
+                            Modifier.padding(top = 4.dp)
+                        }
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (state.isKeypadVisible) 3.dp else 6.dp),
+                verticalArrangement = if (!state.isKeypadVisible) {
+                    Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                } else {
+                    Arrangement.spacedBy(3.dp)
+                },
             ) {
-                val nameFontSize = when {
-                    state.isKeypadVisible -> 22.sp
-                    isUltraTight -> 24.sp
-                    isCompact -> 28.sp
-                    else -> 32.sp
+                val displayCaller = state.callerName.ifBlank {
+                    state.phoneNumber.ifBlank { stringResource(R.string.recents_unknown_number) }
                 }
-                val nameLineHeight = when {
+                val baseNameFontSize = when {
                     state.isKeypadVisible -> 26.sp
-                    isUltraTight -> 28.sp
-                    isCompact -> 32.sp
-                    else -> 36.sp
+                    isUltraTight -> 32.sp
+                    isCompact -> 38.sp
+                    else -> 44.sp
+                }
+                var fittedNameSize by remember(displayCaller, baseNameFontSize) {
+                    mutableStateOf(baseNameFontSize)
                 }
 
                 Text(
-                    text = state.callerName.ifBlank {
-                        state.phoneNumber.ifBlank { stringResource(R.string.recents_unknown_number) }
-                    },
+                    text = displayCaller,
                     fontFamily = SpaceGroteskFontFamily,
-                    fontSize = nameFontSize,
-                    lineHeight = nameLineHeight,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = fittedNameSize,
+                    lineHeight = (fittedNameSize.value + 4f).sp,
+                    letterSpacing = (-0.5).sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    onTextLayout = { result ->
+                        if (result.hasVisualOverflow && fittedNameSize > 22.sp) {
+                            fittedNameSize = (fittedNameSize.value - 2f).sp
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("incall_caller_name"),

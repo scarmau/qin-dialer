@@ -25,10 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +57,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.ContactSaveTarget
 import com.example.ui.ContactEditDraft
 import com.example.ui.EditContactField
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -65,8 +70,10 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 @Composable
 fun ContactEditOverlay(
     draft: ContactEditDraft,
+    canSwitchTarget: Boolean,
     onSelectField: (EditContactField) -> Unit,
     onClearField: (EditContactField) -> Unit,
+    onCycleSaveTarget: () -> Unit,
     onToggleFavorite: () -> Unit,
     onPickCandidate: (Int) -> Unit,
     onSave: () -> Unit,
@@ -80,6 +87,7 @@ fun ContactEditOverlay(
     LaunchedEffect(draft.activeField) {
         when (draft.activeField) {
             EditContactField.FIRST_NAME -> scrollState.animateScrollTo(0)
+            EditContactField.SAVE_ACCOUNT,
             EditContactField.FAVORITE,
             EditContactField.ACTIONS -> scrollState.animateScrollTo(scrollState.maxValue)
             else -> Unit
@@ -242,6 +250,17 @@ fun ContactEditOverlay(
                         modifier = Modifier.testTag("edit_contact_phone_field"),
                     )
 
+                    // Salva in (only shown when saving a new contact)
+                    if (draft.isNewContact) {
+                        SaveTargetSelectorRow(
+                            target = draft.selectedTarget,
+                            canCycle = canSwitchTarget,
+                            isFocused = draft.activeField == EditContactField.SAVE_ACCOUNT,
+                            onCycle = onCycleSaveTarget,
+                            modifier = Modifier.testTag("edit_contact_save_target"),
+                        )
+                    }
+
                     // Preferito toggle
                     FavoriteToggleRow(
                         isStarred = draft.isStarred,
@@ -252,28 +271,49 @@ fun ContactEditOverlay(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Action buttons: Annulla | Salva
+                    // Action buttons: Annulla | Salva (matching ContactActionOverlay button contrast)
                     val buttonsActive = draft.activeField == EditContactField.ACTIONS
                     val cancelFocused = buttonsActive && draft.focusedButtonIndex == 1
                     val saveFocused = buttonsActive && draft.focusedButtonIndex == 0
 
+                    val saveBgColor = if (saveFocused) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                    val saveContentColor = if (saveFocused) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    val saveBorderColor = if (saveFocused) {
+                        Color.White
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Surface(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .weight(0.9f)
+                                .heightIn(min = 50.dp)
                                 .clip(RoundedCornerShape(percent = 50))
                                 .clickable(enabled = !draft.isSaving, onClick = onCancel)
                                 .testTag("edit_contact_cancel_button"),
                             shape = RoundedCornerShape(percent = 50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (cancelFocused) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                Color.Transparent
+                            },
                             border = BorderStroke(
-                                width = if (cancelFocused) 2.5.dp else 1.dp,
+                                width = if (cancelFocused) 2.dp else 1.dp,
                                 color = if (cancelFocused) {
-                                    MaterialTheme.colorScheme.secondary
+                                    MaterialTheme.colorScheme.onSurface
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
                                 },
@@ -281,49 +321,57 @@ fun ContactEditOverlay(
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
                             ) {
                                 Text(
                                     text = stringResource(R.string.edit_contact_cancel),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (cancelFocused) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (cancelFocused) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
 
                         Surface(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .weight(1.2f)
+                                .heightIn(min = 52.dp)
                                 .clip(RoundedCornerShape(percent = 50))
                                 .clickable(enabled = !draft.isSaving, onClick = onSave)
                                 .testTag("edit_contact_save_button"),
                             shape = RoundedCornerShape(percent = 50),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = saveBgColor,
                             border = BorderStroke(
-                                width = if (saveFocused) 2.5.dp else 0.dp,
-                                color = if (saveFocused) MaterialTheme.colorScheme.secondary else Color.Transparent,
+                                width = if (saveFocused) 3.dp else 1.5.dp,
+                                color = saveBorderColor,
                             ),
+                            shadowElevation = if (saveFocused) 6.dp else 2.dp,
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 if (draft.isSaving) {
                                     CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        color = saveContentColor,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 } else {
                                     Text(
                                         text = stringResource(R.string.edit_contact_save),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontFamily = SpaceGroteskFontFamily,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = saveContentColor,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -336,7 +384,7 @@ fun ContactEditOverlay(
 }
 
 @Composable
-private fun EditFieldCard(
+internal fun EditFieldCard(
     label: String,
     committedValue: String,
     pendingChar: Char?,
@@ -456,15 +504,15 @@ internal fun FavoriteToggleRow(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val containerColor = when {
-        isFocused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-        isStarred -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    val containerColor = if (isFocused) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
-    val borderColor = when {
-        isFocused -> MaterialTheme.colorScheme.secondary
-        isStarred -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
-        else -> MaterialTheme.colorScheme.outlineVariant
+    val borderColor = if (isFocused) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
     }
 
     Surface(
@@ -490,29 +538,39 @@ internal fun FavoriteToggleRow(
             Icon(
                 imageVector = if (isStarred) Icons.Filled.Star else Icons.Filled.StarBorder,
                 contentDescription = stringResource(R.string.cd_toggle_favorite),
-                tint = if (isStarred) {
-                    MaterialTheme.colorScheme.secondary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                tint = when {
+                    isStarred && isFocused -> MaterialTheme.colorScheme.secondary
+                    isStarred -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
+                    isFocused -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(21.dp),
             )
             Text(
                 text = stringResource(R.string.edit_contact_favorite_label),
                 fontFamily = SpaceGroteskFontFamily,
                 fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+                color = if (isFocused) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Surface(
                 shape = RoundedCornerShape(percent = 50),
-                color = if (isStarred) {
-                    MaterialTheme.colorScheme.secondary
+                color = when {
+                    isStarred && isFocused -> MaterialTheme.colorScheme.secondary
+                    isStarred -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = if (isStarred && !isFocused) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                    null
                 },
             ) {
                 Text(
@@ -522,16 +580,113 @@ internal fun FavoriteToggleRow(
                         stringResource(R.string.edit_contact_favorite_off)
                     },
                     fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isStarred) {
-                        MaterialTheme.colorScheme.onSecondary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = 13.sp,
+                    fontWeight = if (isFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    color = when {
+                        isStarred && isFocused -> MaterialTheme.colorScheme.onSecondary
+                        isStarred -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp),
                 )
             }
         }
     }
 }
+
+@Composable
+internal fun SaveTargetSelectorRow(
+    target: ContactSaveTarget,
+    canCycle: Boolean,
+    isFocused: Boolean,
+    onCycle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accentColor = if (target.isGoogle) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val containerColor = if (isFocused) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (isFocused) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    val leadingIcon = when {
+        target.isGoogle -> Icons.Filled.CloudDone
+        target.isSim -> Icons.Filled.SimCard
+        else -> Icons.Filled.PhoneAndroid
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onCycle),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isFocused) 2.5.dp else 1.dp,
+            color = borderColor,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = stringResource(R.string.cd_change_save_account),
+                tint = if (isFocused) MaterialTheme.colorScheme.primary else accentColor,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.contact_save_target_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isFocused) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                )
+                Text(
+                    text = target.label,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canCycle) {
+                Icon(
+                    imageVector = Icons.Filled.SwapHoriz,
+                    contentDescription = stringResource(R.string.cd_change_save_account),
+                    tint = if (isFocused) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+

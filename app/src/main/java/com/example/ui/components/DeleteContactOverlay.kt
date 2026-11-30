@@ -175,23 +175,44 @@ fun DeleteContactOverlay(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
+                val deleteBgColor = if (deleteFocused) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                }
+                val deleteContentColor = if (deleteFocused) {
+                    MaterialTheme.colorScheme.onError
+                } else {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                }
+                val deleteBorderColor = if (deleteFocused) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                             .clip(RoundedCornerShape(percent = 50))
                             .clickable(enabled = !confirmation.isDeleting, onClick = onCancel)
                             .testTag("delete_contact_cancel_button"),
                         shape = RoundedCornerShape(percent = 50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (cancelFocused) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            Color.Transparent
+                        },
                         border = BorderStroke(
                             width = if (cancelFocused) 2.5.dp else 1.dp,
                             color = if (cancelFocused) {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.outlineVariant
                             },
@@ -199,49 +220,57 @@ fun DeleteContactOverlay(
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
                         ) {
                             Text(
                                 text = stringResource(R.string.delete_contact_cancel),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (cancelFocused) FontWeight.Bold else FontWeight.Medium,
+                                color = if (cancelFocused) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .weight(1.1f)
+                            .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(percent = 50))
                             .clickable(enabled = !confirmation.isDeleting, onClick = onConfirmDelete)
                             .testTag("delete_contact_confirm_button"),
                         shape = RoundedCornerShape(percent = 50),
-                        color = MaterialTheme.colorScheme.error,
+                        color = deleteBgColor,
                         border = BorderStroke(
-                            width = if (deleteFocused) 2.5.dp else 0.dp,
-                            color = if (deleteFocused) MaterialTheme.colorScheme.secondary else Color.Transparent,
+                            width = if (deleteFocused) 3.dp else 1.5.dp,
+                            color = deleteBorderColor,
                         ),
+                        shadowElevation = if (deleteFocused) 6.dp else 1.dp,
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                         ) {
                             if (confirmation.isDeleting) {
                                 CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onError,
+                                    color = deleteContentColor,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(20.dp),
                                 )
                             } else {
                                 Text(
                                     text = stringResource(R.string.delete_contact_confirm),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onError,
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontSize = if (deleteFocused) 17.sp else 16.sp,
+                                    fontWeight = if (deleteFocused) FontWeight.ExtraBold else FontWeight.Bold,
+                                    color = deleteContentColor,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }

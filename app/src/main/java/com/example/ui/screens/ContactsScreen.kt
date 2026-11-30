@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,11 +29,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -75,6 +80,11 @@ fun ContactsScreen(
     onClearFilter: () -> Unit,
     onRefresh: () -> Unit,
     onRequestPermissions: () -> Unit,
+    onMoveFavoriteUp: () -> Unit,
+    onMoveFavoriteDown: () -> Unit,
+    onMoveFavoriteTo: (Int) -> Unit,
+    onConfirmReorderFavorite: () -> Unit,
+    onCancelReorderFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -90,6 +100,12 @@ fun ContactsScreen(
     }
     val showFavoriteSections = favoriteContacts.isNotEmpty()
     val favoriteCount = favoriteContacts.size
+    val reorderingIndex = if (state.isReorderingFavorite) {
+        favoriteContacts.indexOfFirst { it.contact.favoriteOrderKey == state.reorderingFavoriteKey }
+            .coerceAtLeast(0)
+    } else {
+        0
+    }
 
     LaunchedEffect(state.selectedContactIndex, state.filteredContacts.size, showFavoriteSections, favoriteCount) {
         val idx = state.selectedContactIndex
@@ -103,7 +119,13 @@ fun ContactsScreen(
             }
 
             if (idx == 0) {
-                listState.scrollToItem(index = 0, scrollOffset = 0)
+                val isNearTop = listState.firstVisibleItemIndex in 1..3 ||
+                    (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0)
+                if (isNearTop) {
+                    listState.animateScrollToItem(index = 0, scrollOffset = 0)
+                } else {
+                    listState.scrollToItem(index = 0, scrollOffset = 0)
+                }
                 return@LaunchedEffect
             }
 
@@ -120,7 +142,13 @@ fun ContactsScreen(
                 val delta = (itemCenter - viewportCenter).toFloat()
                 if (abs(delta) > 4f) {
                     if ((delta > 0f && listState.canScrollForward) || (delta < 0f && listState.canScrollBackward)) {
-                        listState.animateScrollBy(delta)
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
                     }
                 }
             } else {
@@ -143,28 +171,37 @@ fun ContactsScreen(
                 .widthIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            ContactsSearchBar(
-                committedText = state.contactSearchCommitted,
-                pendingChar = state.pendingMultiTapChar,
-                selectedIndex = state.selectedContactIndex,
-                totalCount = state.filteredContacts.size,
-                hasPermission = state.hasContactsPermission,
-                onClearFilter = onClearFilter,
-                onRefresh = onRefresh,
-            )
-
-            // Compact inline multi-tap letter picker strip (visible only while cycling a key)
-            AnimatedVisibility(
-                visible = state.pendingMultiTapCandidates.isNotEmpty(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                MultiTapCandidateStrip(
-                    activeKey = state.pendingMultiTapKey,
-                    candidates = state.pendingMultiTapCandidates,
-                    selectedIndex = state.pendingMultiTapIndex,
-                    onPickCandidate = onPickMultiTapCandidate,
+            if (state.isReorderingFavorite) {
+                FavoriteReorderBar(
+                    currentPosition = reorderingIndex + 1,
+                    totalFavorites = favoriteCount,
+                    onConfirm = onConfirmReorderFavorite,
+                    onCancel = onCancelReorderFavorite,
                 )
+            } else {
+                ContactsSearchBar(
+                    committedText = state.contactSearchCommitted,
+                    pendingChar = state.pendingMultiTapChar,
+                    selectedIndex = state.selectedContactIndex,
+                    totalCount = state.filteredContacts.size,
+                    hasPermission = state.hasContactsPermission,
+                    onClearFilter = onClearFilter,
+                    onRefresh = onRefresh,
+                )
+
+                // Compact inline multi-tap letter picker strip (visible only while cycling a key)
+                AnimatedVisibility(
+                    visible = state.pendingMultiTapCandidates.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    MultiTapCandidateStrip(
+                        activeKey = state.pendingMultiTapKey,
+                        candidates = state.pendingMultiTapCandidates,
+                        selectedIndex = state.pendingMultiTapIndex,
+                        onPickCandidate = onPickMultiTapCandidate,
+                    )
+                }
             }
 
             Box(
@@ -216,18 +253,32 @@ fun ContactsScreen(
                                     key = { _, item -> "contact_${item.contact.id}" },
                                 ) { index, match ->
                                     val isSelected = index == state.selectedContactIndex
+                                    val isBeingReordered = state.isReorderingFavorite &&
+                                        match.contact.favoriteOrderKey == state.reorderingFavoriteKey
                                     ContactRow(
                                         match = match,
-                                        isSelected = isSelected,
+                                        isSelected = isSelected && !state.isReorderingFavorite,
                                         compact = false,
+                                        isBeingReordered = isBeingReordered,
+                                        reorderSlotNumber = if (state.isReorderingFavorite && !isBeingReordered) {
+                                            index + 1
+                                        } else {
+                                            null
+                                        },
+                                        canMoveUp = index > 0,
+                                        canMoveDown = index < favoriteContacts.lastIndex,
+                                        onMoveUp = if (isBeingReordered) onMoveFavoriteUp else null,
+                                        onMoveDown = if (isBeingReordered) onMoveFavoriteDown else null,
                                         onSelect = {
-                                            if (isSelected) {
-                                                onOpenContactMenu(index)
-                                            } else {
-                                                onSelectIndex(index)
+                                            when {
+                                                isBeingReordered -> onConfirmReorderFavorite()
+                                                state.isReorderingFavorite -> onMoveFavoriteTo(index)
+                                                isSelected -> onOpenContactMenu(index)
+                                                else -> onSelectIndex(index)
                                             }
                                         },
                                         onCall = { onCallContact(match.contact) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                                 if (regularContacts.isNotEmpty()) {
@@ -235,6 +286,7 @@ fun ContactsScreen(
                                         ContactsSectionHeader(
                                             title = stringResource(R.string.contacts_section_all),
                                             isFavorites = false,
+                                            modifier = Modifier.alpha(if (state.isReorderingFavorite) 0.35f else 1f),
                                         )
                                     }
                                     itemsIndexed(
@@ -242,11 +294,13 @@ fun ContactsScreen(
                                         key = { _, item -> "contact_${item.contact.id}" },
                                     ) { localIndex, match ->
                                         val globalIndex = favoriteCount + localIndex
-                                        val isSelected = globalIndex == state.selectedContactIndex
+                                        val isSelected = !state.isReorderingFavorite &&
+                                            globalIndex == state.selectedContactIndex
                                         ContactRow(
                                             match = match,
                                             isSelected = isSelected,
                                             compact = false,
+                                            clickEnabled = !state.isReorderingFavorite,
                                             onSelect = {
                                                 if (isSelected) {
                                                     onOpenContactMenu(globalIndex)
@@ -255,6 +309,7 @@ fun ContactsScreen(
                                                 }
                                             },
                                             onCall = { onCallContact(match.contact) },
+                                            modifier = Modifier.alpha(if (state.isReorderingFavorite) 0.35f else 1f),
                                         )
                                     }
                                 }
@@ -288,12 +343,128 @@ fun ContactsScreen(
 }
 
 @Composable
+private fun FavoriteReorderBar(
+    currentPosition: Int,
+    totalFavorites: Int,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("favorites_reorder_bar"),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.SwapVert,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(20.dp),
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.contacts_reorder_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.contacts_reorder_position_format,
+                            currentPosition,
+                            totalFavorites,
+                        ),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.contacts_reorder_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("cancel_reorder_favorite_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.cd_reorder_cancel),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onConfirm)
+                    .testTag("confirm_reorder_favorite_button"),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.cd_reorder_confirm),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.contacts_reorder_done),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ContactsSectionHeader(
     title: String,
     isFavorites: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(
                 start = 4.dp,

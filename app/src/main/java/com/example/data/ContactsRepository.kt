@@ -21,8 +21,40 @@ data class GoogleAccountInfo(
     }
 }
 
+data class ContactSaveTarget(
+    val id: String,
+    val label: String,
+    val accountName: String?,
+    val accountType: String?,
+    val isGoogle: Boolean = false,
+    val isSim: Boolean = false,
+) {
+    companion object {
+        const val DEVICE_TARGET_ID = "device_local"
+
+        fun device(): ContactSaveTarget = ContactSaveTarget(
+            id = DEVICE_TARGET_ID,
+            label = "Dispositivo",
+            accountName = null,
+            accountType = null,
+            isGoogle = false,
+            isSim = false,
+        )
+
+        fun google(accountName: String): ContactSaveTarget = ContactSaveTarget(
+            id = "${GoogleAccountInfo.GOOGLE_ACCOUNT_TYPE}|$accountName",
+            label = "Google · $accountName",
+            accountName = accountName,
+            accountType = GoogleAccountInfo.GOOGLE_ACCOUNT_TYPE,
+            isGoogle = true,
+            isSim = false,
+        )
+    }
+}
+
 sealed interface SaveContactResult {
     data class SavedToGoogle(val accountName: String) : SaveContactResult
+    data class SavedToAccount(val accountLabel: String) : SaveContactResult
     data object SavedToDevice : SaveContactResult
     data object NeedsSystemInsertFallback : SaveContactResult
     data object PermissionDenied : SaveContactResult
@@ -59,6 +91,28 @@ sealed interface DeleteRecentsResult {
 }
 
 class ContactsRepository(private val context: Context) {
+
+    private val favoritePrefs by lazy {
+        context.getSharedPreferences(FAVORITES_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun loadFavoriteOrder(): List<String> {
+        return try {
+            val raw = favoritePrefs.getString(KEY_FAVORITE_ORDER, null).orEmpty()
+            if (raw.isBlank()) emptyList() else raw.split('\n').filter { it.isNotBlank() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveFavoriteOrder(orderKeys: List<String>) {
+        try {
+            val encoded = orderKeys.filter { it.isNotBlank() }.joinToString("\n")
+            favoritePrefs.edit().putString(KEY_FAVORITE_ORDER, encoded).apply()
+        } catch (_: Exception) {
+            // Ignore preference storage errors
+        }
+    }
 
     suspend fun loadContacts(): List<Contact> = withContext(Dispatchers.IO) {
         if (!PhoneCallHelper.hasContactsPermission(context)) {
@@ -178,7 +232,80 @@ class ContactsRepository(private val context: Context) {
     }
 
     /**
-     * Inserts a new contact directly into the user's Google account (com.google) by default.
+     * Discovers writable contact storage destinations (Google accounts first, then SIM/other
+     * contact accounts, plus Local Device). Requires only READ_CONTACTS.
+     */
+    suspend fun loadSaveTargets(): List<ContactSaveTarget> = withContext(Dispatchers.IO) {
+        if (!PhoneCallHelper.hasContactsPermission(context)) {
+            return@withContext listOf(ContactSaveTarget.device())
+        }
+
+        val counts = LinkedHashMap<Pair<String, String>, Int>()
+        try {
+            context.contentResolver.query(
+                ContactsContract.RawContacts.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.RawContacts.ACCOUNT_NAME,
+                    ContactsContract.RawContacts.ACCOUNT_TYPE,
+                ),
+                "${ContactsContract.RawContacts.DELETED} = 0",
+                null,
+                null,
+            )?.use { cursor ->
+                val nameCol = cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_NAME)
+                val typeCol = cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_TYPE)
+                while (cursor.moveToNext()) {
+                    val accountName = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                    val accountType = if (typeCol >= 0) cursor.getString(typeCol)?.trim().orEmpty() else ""
+                    if (accountName.isEmpty() || accountType.isEmpty()) continue
+                    if (isReadOnlyThirdPartyAccountType(accountType)) continue
+                    val key = accountType to accountName
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+            }
+        } catch (_: SecurityException) {
+            return@withContext listOf(ContactSaveTarget.device())
+        } catch (_: Exception) {
+            return@withContext listOf(ContactSaveTarget.device())
+        }
+
+        val googleTargets = counts.entries
+            .filter { (key, _) -> key.first == GoogleAccountInfo.GOOGLE_ACCOUNT_TYPE }
+            .sortedByDescending { it.value }
+            .map { (key, _) -> ContactSaveTarget.google(key.second) }
+
+        val otherTargets = counts.entries
+            .filter { (key, _) ->
+                key.first != GoogleAccountInfo.GOOGLE_ACCOUNT_TYPE &&
+                    !isLocalDeviceAccountType(key.first)
+            }
+            .sortedByDescending { it.value }
+            .map { (key, _) ->
+                val typeLower = key.first.lowercase()
+                val isSim = typeLower.contains("sim") || typeLower.contains("usim") || typeLower.contains("icc")
+                val label = when {
+                    isSim -> "SIM · ${key.second}"
+                    else -> key.second
+                }
+                ContactSaveTarget(
+                    id = "${key.first}|${key.second}",
+                    label = label,
+                    accountName = key.second,
+                    accountType = key.first,
+                    isGoogle = false,
+                    isSim = isSim,
+                )
+            }
+
+        buildList {
+            addAll(googleTargets)
+            addAll(otherTargets)
+            add(ContactSaveTarget.device())
+        }
+    }
+
+    /**
+     * Inserts a new contact into the chosen [saveTarget] (defaults to the user's primary Google account).
      */
     suspend fun saveContactToGoogle(
         displayName: String,
@@ -186,6 +313,7 @@ class ContactsRepository(private val context: Context) {
         firstName: String? = null,
         lastName: String? = null,
         isStarred: Boolean = false,
+        saveTarget: ContactSaveTarget? = null,
     ): SaveContactResult =
         withContext(Dispatchers.IO) {
             if (!PhoneCallHelper.hasWriteContactsPermission(context)) {
@@ -202,15 +330,18 @@ class ContactsRepository(private val context: Context) {
                 return@withContext SaveContactResult.Failed
             }
 
-            val googleAccount = findDefaultGoogleAccount()
+            val resolvedTarget = saveTarget ?: findDefaultGoogleAccount()?.let {
+                ContactSaveTarget.google(it.name)
+            } ?: ContactSaveTarget.device()
+
             val ops = ArrayList<ContentProviderOperation>()
 
             val rawContactBuilder = ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
                 .withValue(ContactsContract.RawContacts.STARRED, if (isStarred) 1 else 0)
-            if (googleAccount != null) {
+            if (resolvedTarget.accountType != null && resolvedTarget.accountName != null) {
                 rawContactBuilder
-                    .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, googleAccount.type)
-                    .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, googleAccount.name)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, resolvedTarget.accountType)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, resolvedTarget.accountName)
             } else {
                 rawContactBuilder
                     .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
@@ -250,10 +381,13 @@ class ContactsRepository(private val context: Context) {
 
             return@withContext try {
                 context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                if (googleAccount != null) {
-                    SaveContactResult.SavedToGoogle(googleAccount.name)
-                } else {
-                    SaveContactResult.SavedToDevice
+                when {
+                    resolvedTarget.isGoogle && resolvedTarget.accountName != null ->
+                        SaveContactResult.SavedToGoogle(resolvedTarget.accountName)
+                    resolvedTarget.accountType != null ->
+                        SaveContactResult.SavedToAccount(resolvedTarget.label)
+                    else ->
+                        SaveContactResult.SavedToDevice
                 }
             } catch (_: SecurityException) {
                 SaveContactResult.PermissionDenied
@@ -261,6 +395,35 @@ class ContactsRepository(private val context: Context) {
                 SaveContactResult.Failed
             }
         }
+
+    private fun isReadOnlyThirdPartyAccountType(accountType: String): Boolean {
+        val lower = accountType.lowercase()
+        return lower.contains("whatsapp") ||
+            lower.contains("telegram") ||
+            lower.contains("viber") ||
+            lower.contains("facebook") ||
+            lower.contains("messenger") ||
+            lower.contains("instagram") ||
+            lower.contains("snapchat") ||
+            lower.contains("skype") ||
+            lower.contains("discord") ||
+            lower.contains("linkedin") ||
+            lower.contains("tachyon") ||
+            lower.contains("duo") ||
+            lower.contains("signal") ||
+            lower.contains("thoughtcrime") ||
+            lower.contains("wechat") ||
+            lower.contains("tencent")
+    }
+
+    private fun isLocalDeviceAccountType(accountType: String): Boolean {
+        val lower = accountType.lowercase()
+        return lower == "local" ||
+            lower == "device" ||
+            lower.contains("localphone") ||
+            lower.contains("local_phone") ||
+            lower.contains("vnd.sec.contact.phone")
+    }
 
     /**
      * Loads structured first name, last name, and phone row IDs for editing an existing contact.
@@ -621,6 +784,9 @@ class ContactsRepository(private val context: Context) {
     }
 
     companion object {
+        private const val FAVORITES_PREFS_NAME = "qin_dialer_favorites_prefs"
+        private const val KEY_FAVORITE_ORDER = "favorite_order_keys"
+
         fun splitDisplayName(displayName: String): Pair<String, String> {
             val trimmed = displayName.trim()
             if (trimmed.isEmpty()) return "" to ""

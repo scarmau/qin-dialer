@@ -29,6 +29,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,17 +162,23 @@ private fun BottomTabItem(
             tint = contentColor,
             modifier = Modifier.size(22.dp),
         )
+        var fittedFontSize by remember(label) { mutableStateOf(17.sp) }
         Text(
             text = label,
             fontFamily = SpaceGroteskFontFamily,
-            fontSize = 17.sp,
-            lineHeight = 19.sp,
-            letterSpacing = (-0.3).sp,
+            fontSize = fittedFontSize,
+            lineHeight = (fittedFontSize.value + 2f).sp,
+            letterSpacing = (-0.4).sp,
             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
             color = if (selected) MaterialTheme.colorScheme.onSurface else contentColor,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (result.hasVisualOverflow && fittedFontSize > 12.sp) {
+                    fittedFontSize = (fittedFontSize.value - 1f).sp
+                }
+            },
         )
     }
 }

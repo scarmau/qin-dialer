@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,39 +56,46 @@ fun ContactRow(
     onSelect: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onCall: () -> Unit,
     modifier: Modifier = Modifier,
+    isBeingReordered: Boolean = false,
+    reorderSlotNumber: Int? = null,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
+    clickEnabled: Boolean = true,
 ) {
     val contact = match.contact
 
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+        targetValue = when {
+            isBeingReordered -> MaterialTheme.colorScheme.secondaryContainer
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(100),
+        animationSpec = tween(140),
         label = "contactRowBg",
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        targetValue = when {
+            isBeingReordered -> MaterialTheme.colorScheme.secondary
+            isSelected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
         },
-        animationSpec = tween(100),
+        animationSpec = tween(140),
         label = "contactRowBorder",
     )
 
     val highlightColor = MaterialTheme.colorScheme.secondary
-    val baseNameColor = if (isSelected) {
+    val baseNameColor = if (isSelected || isBeingReordered) {
         MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f)
     }
-    val baseNumberColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val baseNumberColor = when {
+        isBeingReordered -> MaterialTheme.colorScheme.onSecondaryContainer
+        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
@@ -94,12 +103,24 @@ fun ContactRow(
             .fillMaxWidth()
             .heightIn(min = if (compact) 54.dp else 74.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onSelect)
+            .clickable(enabled = clickEnabled, onClick = onSelect)
             .testTag("contact_row_${contact.id}"),
         shape = RoundedCornerShape(12.dp),
         color = containerColor,
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
-        tonalElevation = if (isSelected) 4.dp else 0.dp,
+        border = BorderStroke(
+            width = when {
+                isBeingReordered -> 2.5.dp
+                isSelected -> 2.dp
+                else -> 1.dp
+            },
+            color = borderColor,
+        ),
+        tonalElevation = when {
+            isBeingReordered -> 6.dp
+            isSelected -> 4.dp
+            else -> 0.dp
+        },
+        shadowElevation = if (isBeingReordered) 4.dp else 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -107,12 +128,24 @@ fun ContactRow(
                 .height(IntrinsicSize.Min),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Vivid emerald left bar clearly marks the hardware-highlighted item
+            // Vivid left bar clearly marks the hardware-highlighted or grabbed item
             Box(
                 modifier = Modifier
-                    .width(if (isSelected) 5.dp else 0.dp)
+                    .width(
+                        when {
+                            isBeingReordered -> 6.dp
+                            isSelected -> 5.dp
+                            else -> 0.dp
+                        }
+                    )
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(
+                        if (isBeingReordered) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    ),
             )
 
             Row(
@@ -131,63 +164,55 @@ fun ContactRow(
                         .size(if (compact) 30.dp else 40.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            when {
+                                isBeingReordered -> MaterialTheme.colorScheme.secondary
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
                             }
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = contact.initials,
-                        fontFamily = if (initialsContainNonAlnum) FontFamily.Default else SpaceGroteskFontFamily,
-                        fontSize = if (compact) 12.sp else 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                    )
+                    if (isBeingReordered) {
+                        Icon(
+                            imageVector = Icons.Filled.SwapVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    } else {
+                        Text(
+                            text = contact.initials,
+                            fontFamily = if (initialsContainNonAlnum) FontFamily.Default else SpaceGroteskFontFamily,
+                            fontSize = if (compact) 12.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                        )
+                    }
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = buildHighlightedName(
-                                name = contact.displayName,
-                                matchIndices = match.nameMatchIndices,
-                                highlightColor = highlightColor,
-                            ),
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontSize = if (compact) 16.sp else 21.sp,
-                            lineHeight = if (compact) 20.sp else 25.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = baseNameColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (contact.isStarred) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = stringResource(R.string.cd_favorite_contact),
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier
-                                    .size(if (compact) 14.dp else 17.dp)
-                                    .testTag("contact_star_${contact.id}"),
-                            )
-                        }
-                    }
+                    Text(
+                        text = buildHighlightedName(
+                            name = contact.displayName,
+                            matchIndices = match.nameMatchIndices,
+                            highlightColor = highlightColor,
+                        ),
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = if (compact) 16.sp else 21.sp,
+                        lineHeight = if (compact) 20.sp else 25.sp,
+                        fontWeight = if (isSelected || isBeingReordered) FontWeight.Bold else FontWeight.SemiBold,
+                        color = baseNameColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
                     Text(
                         text = buildHighlightedNumber(
@@ -204,7 +229,82 @@ fun ContactRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+
+                if (isBeingReordered && onMoveUp != null && onMoveDown != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ReorderStepButton(
+                            enabled = canMoveUp,
+                            isUp = true,
+                            onClick = onMoveUp,
+                            modifier = Modifier.testTag("reorder_move_up_button"),
+                        )
+                        ReorderStepButton(
+                            enabled = canMoveDown,
+                            isUp = false,
+                            onClick = onMoveDown,
+                            modifier = Modifier.testTag("reorder_move_down_button"),
+                        )
+                    }
+                } else if (reorderSlotNumber != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "#$reorderSlotNumber",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReorderStepButton(
+    enabled: Boolean,
+    isUp: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = if (enabled) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+    }
+    val iconColor = if (enabled) {
+        MaterialTheme.colorScheme.onSecondary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    }
+    Surface(
+        modifier = modifier
+            .size(width = 38.dp, height = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isUp) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(
+                    if (isUp) R.string.cd_reorder_move_up else R.string.cd_reorder_move_down
+                ),
+                tint = iconColor,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

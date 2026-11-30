@@ -19,13 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,12 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -56,29 +50,33 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 
 /**
  * In-window New Contact modal designed for Qin F25 physical Multi-Tap ABC entry.
- * Saves directly to the user's Google account by default.
+ * Supports Nome, Cognome, selectable save destination (Google account by default),
+ * and Preferito toggle.
  */
 @Composable
 fun NewContactOverlay(
     draft: NewContactDraft,
-    googleAccountName: String?,
-    onSelectNameField: () -> Unit,
+    canSwitchTarget: Boolean,
+    onSelectField: (NewContactField) -> Unit,
+    onClearField: (NewContactField) -> Unit,
+    onCycleSaveTarget: () -> Unit,
     onToggleFavorite: () -> Unit,
     onPickCandidate: (Int) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pendingBg = MaterialTheme.colorScheme.secondaryContainer
-    val pendingFg = MaterialTheme.colorScheme.secondary
-    val isNameFocused = draft.activeField == NewContactField.NAME
+    val isNameFieldActive = draft.activeField == NewContactField.FIRST_NAME ||
+        draft.activeField == NewContactField.LAST_NAME
     val scrollState = rememberScrollState()
 
     LaunchedEffect(draft.activeField) {
         when (draft.activeField) {
-            NewContactField.NAME -> scrollState.animateScrollTo(0)
+            NewContactField.FIRST_NAME -> scrollState.animateScrollTo(0)
+            NewContactField.SAVE_ACCOUNT,
             NewContactField.FAVORITE,
             NewContactField.ACTIONS -> scrollState.animateScrollTo(scrollState.maxValue)
+            else -> Unit
         }
     }
 
@@ -87,16 +85,16 @@ fun NewContactOverlay(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.76f))
             .clickable(onClick = onCancel)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 380.dp)
+                .widthIn(max = 390.dp)
                 .clickable(enabled = false, onClick = {})
                 .testTag("new_contact_overlay"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
             tonalElevation = 8.dp,
@@ -121,37 +119,9 @@ fun NewContactOverlay(
                     Text(
                         text = stringResource(R.string.new_contact_title),
                         fontFamily = SpaceGroteskFontFamily,
-                        fontSize = 19.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
-                }
-
-                // Target Google account badge
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (!googleAccountName.isNullOrBlank()) {
-                            stringResource(R.string.new_contact_account_google, googleAccountName)
-                        } else {
-                            stringResource(R.string.new_contact_account_google_default)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -169,77 +139,35 @@ fun NewContactOverlay(
                     modifier = Modifier.testTag("new_contact_phone_number"),
                 )
 
-                // Multi-Tap ABC name display box
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onSelectNameField)
-                        .testTag("new_contact_name_box"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isNameFocused) {
-                        MaterialTheme.colorScheme.background
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    border = BorderStroke(
-                        width = if (isNameFocused) 2.dp else 1.dp,
-                        color = when {
-                            isNameFocused && draft.pendingChar != null -> MaterialTheme.colorScheme.secondary
-                            isNameFocused -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        },
-                    ),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (draft.fullName.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.new_contact_name_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } else {
-                            val annotated = buildAnnotatedString {
-                                append(draft.committedName)
-                                draft.pendingChar?.let { ch ->
-                                    val displayCh = if (ch == ' ') "␣" else ch.toString()
-                                    withStyle(
-                                        SpanStyle(
-                                            color = pendingFg,
-                                            background = pendingBg,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            textDecoration = TextDecoration.Underline,
-                                        )
-                                    ) {
-                                        append(displayCh)
-                                    }
-                                }
-                            }
-                            Text(
-                                text = annotated,
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("new_contact_name_text"),
-                            )
-                        }
-                    }
-                }
+                // Nome
+                EditFieldCard(
+                    label = stringResource(R.string.edit_contact_first_name_label),
+                    committedValue = draft.firstNameCommitted,
+                    pendingChar = if (draft.activeField == NewContactField.FIRST_NAME) draft.pendingChar else null,
+                    placeholder = stringResource(R.string.edit_contact_first_name_placeholder),
+                    isFocused = draft.activeField == NewContactField.FIRST_NAME,
+                    fontFamily = SpaceGroteskFontFamily,
+                    onFocus = { onSelectField(NewContactField.FIRST_NAME) },
+                    onClear = { onClearField(NewContactField.FIRST_NAME) },
+                    modifier = Modifier.testTag("new_contact_first_name_field"),
+                )
+
+                // Cognome
+                EditFieldCard(
+                    label = stringResource(R.string.edit_contact_last_name_label),
+                    committedValue = draft.lastNameCommitted,
+                    pendingChar = if (draft.activeField == NewContactField.LAST_NAME) draft.pendingChar else null,
+                    placeholder = stringResource(R.string.edit_contact_last_name_placeholder),
+                    isFocused = draft.activeField == NewContactField.LAST_NAME,
+                    fontFamily = SpaceGroteskFontFamily,
+                    onFocus = { onSelectField(NewContactField.LAST_NAME) },
+                    onClear = { onClearField(NewContactField.LAST_NAME) },
+                    modifier = Modifier.testTag("new_contact_last_name_field"),
+                )
 
                 // Inline Multi-Tap candidate strip
                 AnimatedVisibility(
-                    visible = draft.pendingCandidates.isNotEmpty(),
+                    visible = isNameFieldActive && draft.pendingCandidates.isNotEmpty(),
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
@@ -294,6 +222,15 @@ fun NewContactOverlay(
                     }
                 }
 
+                // Salva in (Google by default, switchable)
+                SaveTargetSelectorRow(
+                    target = draft.selectedTarget,
+                    canCycle = canSwitchTarget,
+                    isFocused = draft.activeField == NewContactField.SAVE_ACCOUNT,
+                    onCycle = onCycleSaveTarget,
+                    modifier = Modifier.testTag("new_contact_save_target"),
+                )
+
                 // Preferito toggle
                 FavoriteToggleRow(
                     isStarred = draft.isStarred,
@@ -304,69 +241,107 @@ fun NewContactOverlay(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                // Action buttons: Annulla | Salva
+                // Action buttons: Annulla | Salva (matching ContactActionOverlay button contrast)
+                val actionsFocused = draft.activeField == NewContactField.ACTIONS
+                val cancelFocused = actionsFocused && draft.focusedButtonIndex == 1
+                val saveFocused = actionsFocused && draft.focusedButtonIndex == 0
+
+                val saveBgColor = if (saveFocused) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
+                val saveContentColor = if (saveFocused) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                val saveBorderColor = if (saveFocused) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val actionsFocused = draft.activeField == NewContactField.ACTIONS
-                    val cancelFocused = actionsFocused && draft.focusedButtonIndex == 1
-                    val saveFocused = (actionsFocused && draft.focusedButtonIndex == 0) ||
-                        (draft.activeField == NewContactField.NAME && draft.focusedButtonIndex == 0)
-
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .weight(0.9f)
+                            .heightIn(min = 50.dp)
                             .clip(RoundedCornerShape(percent = 50))
                             .clickable(enabled = !draft.isSaving, onClick = onCancel)
                             .testTag("new_contact_cancel_button"),
                         shape = RoundedCornerShape(percent = 50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (cancelFocused) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            Color.Transparent
+                        },
                         border = BorderStroke(
-                            width = if (cancelFocused) 2.5.dp else 1.dp,
-                            color = if (cancelFocused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                            width = if (cancelFocused) 2.dp else 1.dp,
+                            color = if (cancelFocused) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
                         ),
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                        ) {
                             Text(
                                 text = stringResource(R.string.new_contact_cancel),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (cancelFocused) FontWeight.Bold else FontWeight.Medium,
+                                color = if (cancelFocused) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .weight(1.2f)
+                            .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(percent = 50))
                             .clickable(enabled = !draft.isSaving, onClick = onSave)
                             .testTag("new_contact_save_button"),
                         shape = RoundedCornerShape(percent = 50),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = saveBgColor,
                         border = BorderStroke(
-                            width = if (saveFocused) 2.5.dp else 0.dp,
-                            color = if (saveFocused) MaterialTheme.colorScheme.secondary else Color.Transparent,
+                            width = if (saveFocused) 3.dp else 1.5.dp,
+                            color = saveBorderColor,
                         ),
+                        shadowElevation = if (saveFocused) 6.dp else 2.dp,
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        ) {
                             if (draft.isSaving) {
                                 CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = saveContentColor,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(20.dp),
                                 )
                             } else {
                                 Text(
                                     text = stringResource(R.string.new_contact_save),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = saveContentColor,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }

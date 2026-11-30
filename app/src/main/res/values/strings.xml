@@ -1,14 +1,15 @@
 <resources>
     <string name="app_name">Qin Dialer</string>
+    <string name="launcher_name">TELEFONO</string>
 
     <!-- Bottom Tabs -->
-    <string name="tab_phone">Telefono</string>
-    <string name="tab_contacts">Contatti</string>
-    <string name="tab_recents">Recenti</string>
+    <string name="tab_phone">TELEFONO</string>
+    <string name="tab_contacts">CONTATTI</string>
+    <string name="tab_recents">RECENTI</string>
 
     <!-- Keypad / Telefono Screen -->
     <string name="keypad_placeholder">Digita numero o T9</string>
-    <string name="keypad_call_button">Chiama</string>
+    <string name="keypad_call_button">CHIAMA</string>
     <string name="keypad_t9_matches_header">T9 (%1$d)</string>
 
     <!-- Contacts Screen -->
@@ -26,6 +27,16 @@
     <string name="contacts_section_favorites">Preferiti</string>
     <string name="contacts_section_all">Tutti i contatti</string>
     <string name="cd_favorite_contact">Contatto preferito</string>
+    <string name="contacts_reorder_title">Sposta preferito</string>
+    <string name="contacts_reorder_hint">▲▼ sposta · OK salva</string>
+    <string name="contacts_reorder_done">Fatto</string>
+    <string name="contacts_reorder_position_format">%1$d/%2$d</string>
+    <string name="status_favorites_order_saved">Ordine preferiti salvato</string>
+    <string name="status_favorites_need_two">Servono almeno 2 preferiti per riordinare</string>
+    <string name="cd_reorder_move_up">Sposta preferito in alto</string>
+    <string name="cd_reorder_move_down">Sposta preferito in basso</string>
+    <string name="cd_reorder_confirm">Salva ordine preferiti</string>
+    <string name="cd_reorder_cancel">Annulla riordino preferiti</string>
 
     <!-- Recents Screen -->
     <string name="recents_header">Chiamate recenti</string>
@@ -57,6 +68,7 @@
     <!-- Contact Action Overlay -->
     <string name="dialog_action_call">Chiama</string>
     <string name="dialog_action_edit">Modifica</string>
+    <string name="dialog_action_reorder_favorite">Riordina preferito</string>
     <string name="dialog_action_save_contact">Salva contatto</string>
     <string name="dialog_action_sms">Invia SMS</string>
     <string name="dialog_action_delete">Elimina contatto</string>
@@ -95,10 +107,14 @@
     <string name="new_contact_name_placeholder">Scrivi nome (tasti 2-9)…</string>
     <string name="new_contact_account_google">Google · %1$s</string>
     <string name="new_contact_account_google_default">Account Google</string>
+    <string name="contact_save_target_label">Salva in</string>
+    <string name="contact_target_device">Dispositivo</string>
+    <string name="cd_change_save_account">Cambia account di salvataggio</string>
     <string name="new_contact_save">Salva</string>
     <string name="new_contact_cancel">Annulla</string>
     <string name="status_contact_saved_google">Salvato su Google (%1$s)</string>
-    <string name="status_contact_saved_local">Contatto salvato</string>
+    <string name="status_contact_saved_account">Salvato in %1$s</string>
+    <string name="status_contact_saved_local">Contatto salvato sul dispositivo</string>
     <string name="status_contact_save_error">Impossibile salvare il contatto</string>
     <string name="status_enter_contact_name">Inserisci il nome del contatto</string>
 

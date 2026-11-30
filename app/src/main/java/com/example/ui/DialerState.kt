@@ -2,6 +2,7 @@ package com.example.ui
 
 import com.example.data.Contact
 import com.example.data.ContactMatch
+import com.example.data.ContactSaveTarget
 import com.example.data.PhoneCallHelper
 import com.example.data.RecentCall
 
@@ -14,6 +15,7 @@ enum class DialerTab {
 enum class ContactDialogAction {
     CALL,
     EDIT,
+    REORDER_FAVORITE,
     SEND_SMS,
     DELETE,
     CLOSE,
@@ -23,12 +25,15 @@ enum class EditContactField {
     FIRST_NAME,
     LAST_NAME,
     PHONE_NUMBER,
+    SAVE_ACCOUNT,
     FAVORITE,
     ACTIONS,
 }
 
 enum class NewContactField {
-    NAME,
+    FIRST_NAME,
+    LAST_NAME,
+    SAVE_ACCOUNT,
     FAVORITE,
     ACTIONS,
 }
@@ -41,6 +46,7 @@ data class ContactEditDraft(
     val firstNameCommitted: String = "",
     val lastNameCommitted: String = "",
     val phoneNumber: String = "",
+    val selectedTarget: ContactSaveTarget = ContactSaveTarget.device(),
     val isStarred: Boolean = false,
     val activeField: EditContactField = EditContactField.FIRST_NAME,
     val pendingKey: Char? = null,
@@ -52,6 +58,26 @@ data class ContactEditDraft(
 ) {
     val isNewContact: Boolean
         get() = contactId <= 0L
+
+    val availableFields: List<EditContactField>
+        get() = if (isNewContact) {
+            listOf(
+                EditContactField.FIRST_NAME,
+                EditContactField.LAST_NAME,
+                EditContactField.PHONE_NUMBER,
+                EditContactField.SAVE_ACCOUNT,
+                EditContactField.FAVORITE,
+                EditContactField.ACTIONS,
+            )
+        } else {
+            listOf(
+                EditContactField.FIRST_NAME,
+                EditContactField.LAST_NAME,
+                EditContactField.PHONE_NUMBER,
+                EditContactField.FAVORITE,
+                EditContactField.ACTIONS,
+            )
+        }
 
     val pendingChar: Char?
         get() = pendingCandidates.getOrNull(pendingIndex)
@@ -80,15 +106,17 @@ data class DeleteContactConfirmation(
     val contact: Contact,
     val secondsRemaining: Int = 5,
     val totalSeconds: Int = 5,
-    val focusedButtonIndex: Int = 1, // 0 = Annulla, 1 = Elimina
+    val focusedButtonIndex: Int = 0, // 0 = Annulla, 1 = Elimina
     val isDeleting: Boolean = false,
 )
 
 data class NewContactDraft(
     val phoneNumber: String,
-    val committedName: String = "",
+    val firstNameCommitted: String = "",
+    val lastNameCommitted: String = "",
+    val selectedTarget: ContactSaveTarget = ContactSaveTarget.device(),
     val isStarred: Boolean = false,
-    val activeField: NewContactField = NewContactField.NAME,
+    val activeField: NewContactField = NewContactField.FIRST_NAME,
     val pendingKey: Char? = null,
     val pendingIndex: Int = 0,
     val pendingCandidates: List<Char> = emptyList(),
@@ -98,8 +126,24 @@ data class NewContactDraft(
     val pendingChar: Char?
         get() = pendingCandidates.getOrNull(pendingIndex)
 
+    val firstNameDisplay: String
+        get() = if (activeField == NewContactField.FIRST_NAME && pendingChar != null) {
+            firstNameCommitted + pendingChar
+        } else {
+            firstNameCommitted
+        }
+
+    val lastNameDisplay: String
+        get() = if (activeField == NewContactField.LAST_NAME && pendingChar != null) {
+            lastNameCommitted + pendingChar
+        } else {
+            lastNameCommitted
+        }
+
     val fullName: String
-        get() = pendingChar?.let { committedName + it } ?: committedName
+        get() = listOf(firstNameDisplay.trim(), lastNameDisplay.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
 }
 
 data class DialerUiState(
@@ -112,12 +156,17 @@ data class DialerUiState(
     val hasContactsPermission: Boolean = false,
     val hasWriteContactsPermission: Boolean = false,
     val googleAccountName: String? = null,
+    val availableSaveTargets: List<ContactSaveTarget> = listOf(ContactSaveTarget.device()),
     val contactSearchCommitted: String = "",
     val pendingMultiTapKey: Char? = null,
     val pendingMultiTapIndex: Int = 0,
     val pendingMultiTapCandidates: List<Char> = emptyList(),
     val filteredContacts: List<ContactMatch> = emptyList(),
     val selectedContactIndex: Int = 0,
+    // Custom favorite ordering & active in-list reorder mode
+    val favoriteOrder: List<String> = emptyList(),
+    val reorderingFavoriteKey: String? = null,
+    val favoriteOrderBeforeReorder: List<String>? = null,
     // Recents (Call Log) state with on-demand Multi-Tap ABC search
     val recentCalls: List<RecentCall> = emptyList(),
     val filteredRecentCalls: List<RecentCall> = emptyList(),
@@ -164,15 +213,21 @@ data class DialerUiState(
     val recentFilterQuery: String
         get() = pendingRecentMultiTapChar?.let { recentSearchCommitted + it } ?: recentSearchCommitted
 
+    val isReorderingFavorite: Boolean
+        get() = reorderingFavoriteKey != null
+
     val upperDialogActions: List<ContactDialogAction>
         get() {
             val contact = activeContactDialog ?: return emptyList()
             return if (contact.contactId > 0L) {
-                listOf(
-                    ContactDialogAction.EDIT,
-                    ContactDialogAction.SEND_SMS,
-                    ContactDialogAction.DELETE,
-                )
+                buildList {
+                    add(ContactDialogAction.EDIT)
+                    if (contact.isStarred) {
+                        add(ContactDialogAction.REORDER_FAVORITE)
+                    }
+                    add(ContactDialogAction.SEND_SMS)
+                    add(ContactDialogAction.DELETE)
+                }
             } else {
                 listOf(
                     ContactDialogAction.EDIT,

@@ -176,6 +176,11 @@ fun QinDialerApp(
                         onClearFilter = viewModel::onClearAll,
                         onRefresh = viewModel::refreshContacts,
                         onRequestPermissions = viewModel::requestPermissions,
+                        onMoveFavoriteUp = viewModel::moveReorderingFavoriteUp,
+                        onMoveFavoriteDown = viewModel::moveReorderingFavoriteDown,
+                        onMoveFavoriteTo = viewModel::moveReorderingFavoriteTo,
+                        onConfirmReorderFavorite = viewModel::confirmReorderFavorite,
+                        onCancelReorderFavorite = viewModel::cancelReorderFavorite,
                     )
 
                     DialerTab.RECENTS -> RecentsScreen(
@@ -241,8 +246,10 @@ fun QinDialerApp(
         state.contactEditDraft?.let { draft ->
             ContactEditOverlay(
                 draft = draft,
+                canSwitchTarget = state.availableSaveTargets.size > 1,
                 onSelectField = viewModel::selectEditField,
                 onClearField = viewModel::clearEditField,
+                onCycleSaveTarget = { viewModel.cycleEditContactSaveTarget(1) },
                 onToggleFavorite = viewModel::toggleEditContactFavorite,
                 onPickCandidate = viewModel::pickEditCandidate,
                 onSave = viewModel::saveEditedContact,
@@ -261,8 +268,10 @@ fun QinDialerApp(
         state.newContactDraft?.let { draft ->
             NewContactOverlay(
                 draft = draft,
-                googleAccountName = state.googleAccountName,
-                onSelectNameField = { viewModel.selectNewContactField(NewContactField.NAME) },
+                canSwitchTarget = state.availableSaveTargets.size > 1,
+                onSelectField = viewModel::selectNewContactField,
+                onClearField = viewModel::clearNewContactField,
+                onCycleSaveTarget = { viewModel.cycleNewContactSaveTarget(1) },
                 onToggleFavorite = viewModel::toggleNewContactFavorite,
                 onPickCandidate = viewModel::pickNewContactCandidate,
                 onSave = viewModel::saveNewContact,

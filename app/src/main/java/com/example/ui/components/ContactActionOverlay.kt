@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -119,12 +120,12 @@ fun ContactActionOverlay(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Upper options section (Modifica, Invia SMS, Elimina contatto)
-                upperActions.forEach { action ->
+                // Upper options section (Modifica, Riordina preferito, Invia SMS, Elimina contatto)
+                upperActions.forEachIndexed { idx, action ->
                     val focused = action == selectedAction
-                    val (shortcut, label, icon) = when (action) {
-                        ContactDialogAction.EDIT -> Triple(
-                            "2",
+                    val shortcut = (idx + 2).toString()
+                    val (label, icon) = when (action) {
+                        ContactDialogAction.EDIT -> Pair(
                             if (isSavedContact) {
                                 stringResource(R.string.dialog_action_edit)
                             } else {
@@ -132,17 +133,19 @@ fun ContactActionOverlay(
                             },
                             if (isSavedContact) Icons.Filled.Edit else Icons.Filled.PersonAdd,
                         )
-                        ContactDialogAction.SEND_SMS -> Triple(
-                            "3",
+                        ContactDialogAction.REORDER_FAVORITE -> Pair(
+                            stringResource(R.string.dialog_action_reorder_favorite),
+                            Icons.Filled.SwapVert,
+                        )
+                        ContactDialogAction.SEND_SMS -> Pair(
                             stringResource(R.string.dialog_action_sms),
                             Icons.AutoMirrored.Filled.Message,
                         )
-                        ContactDialogAction.DELETE -> Triple(
-                            "4",
+                        ContactDialogAction.DELETE -> Pair(
                             stringResource(R.string.dialog_action_delete),
                             Icons.Filled.Delete,
                         )
-                        else -> return@forEach
+                        else -> return@forEachIndexed
                     }
 
                     DialogOptionRow(
@@ -237,7 +240,7 @@ fun ContactActionOverlay(
                     Surface(
                         modifier = Modifier
                             .weight(1.35f)
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 70.dp)
                             .clip(RoundedCornerShape(percent = 50))
                             .clickable { onActionSelected(ContactDialogAction.CALL) }
                             .testTag("dialog_action_call"),
@@ -250,7 +253,7 @@ fun ContactActionOverlay(
                         shadowElevation = if (callFocused) 6.dp else 2.dp,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
@@ -258,13 +261,13 @@ fun ContactActionOverlay(
                                 imageVector = Icons.Filled.Call,
                                 contentDescription = stringResource(R.string.dialog_action_call),
                                 tint = callContentColor,
-                                modifier = Modifier.size(21.dp),
+                                modifier = Modifier.size(23.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.dialog_action_call),
                                 fontFamily = SpaceGroteskFontFamily,
-                                fontSize = 17.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = callContentColor,
                                 maxLines = 1,

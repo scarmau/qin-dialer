@@ -3,6 +3,7 @@ package com.example
 import android.view.KeyEvent
 import com.example.data.CallDirection
 import com.example.data.Contact
+import com.example.data.ContactSaveTarget
 import com.example.data.PhoneType
 import com.example.data.RecentCall
 import com.example.data.T9Matcher
@@ -299,7 +300,7 @@ class T9AndNavigationTest {
 
         // Wait for timeout to confirm 'u'
         advanceTimeBy(DialerViewModel.MULTI_TAP_TIMEOUT_MS + 50L)
-        assertEquals("Lu", vm.uiState.value.newContactDraft?.committedName)
+        assertEquals("Lu", vm.uiState.value.newContactDraft?.firstNameCommitted)
         assertNull(vm.uiState.value.newContactDraft?.pendingChar)
 
         // Backspace deletes 'u', leaving 'L'
@@ -396,9 +397,11 @@ class T9AndNavigationTest {
         vm.selectTab(DialerTab.CONTACTS)
 
         // Open menu via touch tap on Anna Bianchi (index 0) and trigger DELETE (shortcut '4')
+        // Annulla (index 0) is pre-selected by default so accidental OK does not delete
         vm.openContactMenuAt(0)
         pressKey(vm, KeyEvent.KEYCODE_4)
         assertEquals(5, vm.uiState.value.deleteContactConfirmation?.secondsRemaining)
+        assertEquals(0, vm.uiState.value.deleteContactConfirmation?.focusedButtonIndex)
 
         // After 2 seconds, countdown shows 3s and dialog is still open
         advanceTimeBy(2050L)
@@ -409,9 +412,19 @@ class T9AndNavigationTest {
         assertNull(vm.uiState.value.deleteContactConfirmation)
         assertEquals(3, vm.uiState.value.allContacts.size)
 
-        // Open delete confirmation again and confirm with OK -> deletes contact
+        // Open delete confirmation again: pressing OK immediately chooses Annulla without deleting
         vm.openContactMenuAt(0)
         pressKey(vm, KeyEvent.KEYCODE_4)
+        assertEquals(0, vm.uiState.value.deleteContactConfirmation?.focusedButtonIndex)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertNull(vm.uiState.value.deleteContactConfirmation)
+        assertEquals(3, vm.uiState.value.allContacts.size)
+
+        // Open delete confirmation again, move right to Elimina (index 1), and confirm with OK -> deletes contact
+        vm.openContactMenuAt(0)
+        pressKey(vm, KeyEvent.KEYCODE_4)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(1, vm.uiState.value.deleteContactConfirmation?.focusedButtonIndex)
         pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
         assertNull(vm.uiState.value.deleteContactConfirmation)
         assertEquals(2, vm.uiState.value.allContacts.size)
@@ -532,7 +545,7 @@ class T9AndNavigationTest {
         vm.selectTab(DialerTab.KEYPAD)
         "3291234567".forEach { vm.onDigitPressed(it, playTone = false) }
         vm.openNewContactFromDialer()
-        assertEquals(NewContactField.NAME, vm.uiState.value.newContactDraft?.activeField)
+        assertEquals(NewContactField.FIRST_NAME, vm.uiState.value.newContactDraft?.activeField)
         assertFalse(vm.uiState.value.newContactDraft!!.isStarred)
 
         // Type "Zoe" (9 four times -> Z, 6 three times -> o, 3 twice -> e)
@@ -546,7 +559,11 @@ class T9AndNavigationTest {
         pressKey(vm, KeyEvent.KEYCODE_3) // d
         pressKey(vm, KeyEvent.KEYCODE_3) // e
 
-        // DPAD_DOWN commits 'e' and moves focus to FAVORITE; OK toggles isStarred ON
+        // DPAD_DOWN walks FIRST_NAME -> LAST_NAME -> SAVE_ACCOUNT -> FAVORITE; OK toggles isStarred ON
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(NewContactField.LAST_NAME, vm.uiState.value.newContactDraft?.activeField)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(NewContactField.SAVE_ACCOUNT, vm.uiState.value.newContactDraft?.activeField)
         pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
         assertEquals(NewContactField.FAVORITE, vm.uiState.value.newContactDraft?.activeField)
         pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
@@ -564,7 +581,7 @@ class T9AndNavigationTest {
         assertEquals("Zoe", created.displayName)
         assertTrue(created.isStarred)
 
-        // 2. Edit "Zoe" and unstar it via D-Pad (FIRST_NAME -> LAST_NAME -> PHONE_NUMBER -> FAVORITE -> OK)
+        // 2. Edit "Zoe" and unstar it via D-Pad (existing contact skips SAVE_ACCOUNT: FIRST_NAME -> LAST_NAME -> PHONE_NUMBER -> FAVORITE)
         vm.openEditContact(created)
         assertTrue(vm.uiState.value.contactEditDraft!!.isStarred)
         pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) // LAST_NAME
@@ -590,6 +607,284 @@ class T9AndNavigationTest {
 
         assertEquals("Niccolò Verdi", vm.uiState.value.filteredContacts.first().contact.displayName)
         assertTrue(vm.uiState.value.allContacts.first { it.contactId == 3L }.isStarred)
+    }
+
+    @Test
+    fun `new contact supports surname and defaults to google account while allowing destination switching`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(hasContacts = true, hasWriteContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(sampleContacts)
+
+        val googleTarget = ContactSaveTarget.google("mario@gmail.com")
+        val simTarget = ContactSaveTarget(
+            id = "sim|SIM1",
+            label = "SIM · SIM1",
+            accountName = "SIM1",
+            accountType = "com.android.sim",
+            isGoogle = false,
+            isSim = true,
+        )
+        vm.setSaveTargetsInternal(listOf(googleTarget, simTarget, ContactSaveTarget.device()))
+
+        // 1. Open New Contact from Keypad -> defaults to Google account
+        vm.selectTab(DialerTab.KEYPAD)
+        "3401122334".forEach { vm.onDigitPressed(it, playTone = false) }
+        vm.openNewContactFromDialer()
+
+        val initialDraft = vm.uiState.value.newContactDraft!!
+        assertEquals(googleTarget, initialDraft.selectedTarget)
+        assertEquals(NewContactField.FIRST_NAME, initialDraft.activeField)
+
+        // Type Nome "Al" (2 -> A, 5x3 -> l)
+        pressKey(vm, KeyEvent.KEYCODE_2) // A
+        pressKey(vm, KeyEvent.KEYCODE_5) // j
+        pressKey(vm, KeyEvent.KEYCODE_5) // k
+        pressKey(vm, KeyEvent.KEYCODE_5) // l
+
+        // DPAD_DOWN moves to Cognome and commits 'l'
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(NewContactField.LAST_NAME, vm.uiState.value.newContactDraft?.activeField)
+        assertEquals("Al", vm.uiState.value.newContactDraft?.firstNameCommitted)
+
+        // Type Cognome "Bo" (2x2 -> B, 6x3 -> o)
+        pressKey(vm, KeyEvent.KEYCODE_2) // A
+        pressKey(vm, KeyEvent.KEYCODE_2) // B
+        pressKey(vm, KeyEvent.KEYCODE_6) // m
+        pressKey(vm, KeyEvent.KEYCODE_6) // n
+        pressKey(vm, KeyEvent.KEYCODE_6) // o
+
+        // DPAD_DOWN moves to SAVE_ACCOUNT and commits 'o'
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(NewContactField.SAVE_ACCOUNT, vm.uiState.value.newContactDraft?.activeField)
+        assertEquals("Al Bo", vm.uiState.value.newContactDraft?.fullName)
+        assertEquals(googleTarget, vm.uiState.value.newContactDraft?.selectedTarget)
+
+        // DPAD_RIGHT cycles Google -> SIM -> Dispositivo -> Google; DPAD_LEFT goes back to Dispositivo
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(simTarget, vm.uiState.value.newContactDraft?.selectedTarget)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(ContactSaveTarget.device(), vm.uiState.value.newContactDraft?.selectedTarget)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(googleTarget, vm.uiState.value.newContactDraft?.selectedTarget)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(ContactSaveTarget.device(), vm.uiState.value.newContactDraft?.selectedTarget)
+
+        // Save to Dispositivo and verify combined Nome + Cognome
+        vm.saveNewContact()
+        assertNull(vm.uiState.value.newContactDraft)
+        assertTrue(vm.uiState.value.allContacts.any { it.displayName == "Al Bo" && it.phoneNumber == "3401122334" })
+        assertEquals("Contatto salvato sul dispositivo", vm.uiState.value.statusBanner)
+
+        // 2. Saving an unsaved contact via ContactEditDraft also exposes SAVE_ACCOUNT defaulting to Google
+        val unsaved = Contact(
+            id = "recent_99",
+            contactId = -1L,
+            displayName = "3487654321",
+            phoneNumber = "3487654321",
+            normalizedNumber = "3487654321",
+            phoneType = PhoneType.OTHER,
+            initials = "#",
+        )
+        vm.openEditContact(unsaved)
+        assertEquals(googleTarget, vm.uiState.value.contactEditDraft?.selectedTarget)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) // LAST_NAME
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) // PHONE_NUMBER
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) // SAVE_ACCOUNT
+        assertEquals(EditContactField.SAVE_ACCOUNT, vm.uiState.value.contactEditDraft?.activeField)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER) // cycles to SIM
+        assertEquals(simTarget, vm.uiState.value.contactEditDraft?.selectedTarget)
+    }
+
+    @Test
+    fun `holding dpad up or down paces list navigation smoothly while single presses stay instant`() = runTest(testDispatcher) {
+        var nowMs = 1_000L
+        val vm = DialerViewModel(contactsRepository = null, clockMillis = { nowMs })
+        val manyContacts = (1..10).map { i ->
+            Contact(
+                id = "c$i",
+                contactId = i.toLong(),
+                displayName = "Contatto ${'A' + (i - 1)}",
+                phoneNumber = "333000000$i",
+                normalizedNumber = "333000000$i",
+                phoneType = PhoneType.MOBILE,
+                initials = "C${'A' + (i - 1)}",
+            )
+        }
+        vm.syncPermissions(hasContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(manyContacts)
+        assertEquals(0, vm.uiState.value.selectedContactIndex)
+
+        // Initial press (repeatCount = 0) moves immediately: 0 -> 1
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 0)
+        assertEquals(1, vm.uiState.value.selectedContactIndex)
+
+        // Rapid hardware repeats at +50ms and +100ms (< 165ms) are throttled
+        nowMs += 50L
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 1)
+        assertEquals(1, vm.uiState.value.selectedContactIndex)
+
+        nowMs += 50L
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 2)
+        assertEquals(1, vm.uiState.value.selectedContactIndex)
+
+        // Once 165ms has elapsed, repeat advances cleanly: 1 -> 2
+        nowMs += 65L
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 3)
+        assertEquals(2, vm.uiState.value.selectedContactIndex)
+
+        // Another 50ms later is throttled again; +165ms advances 2 -> 3
+        nowMs += 50L
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 4)
+        assertEquals(2, vm.uiState.value.selectedContactIndex)
+
+        nowMs += 115L
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 5)
+        assertEquals(3, vm.uiState.value.selectedContactIndex)
+
+        // Releasing key resets timer so a fresh single press moves immediately even 20ms later
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_UP, 0)
+        nowMs += 20L
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(2, vm.uiState.value.selectedContactIndex)
+    }
+
+    @Test
+    fun `starred contact menu exposes reorder option and supports dpad move confirm cancel and touch jump`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        val contacts = listOf(
+            sampleContacts[0].copy(isStarred = true), // Anna Bianchi (fav)
+            sampleContacts[1].copy(isStarred = true), // Marco Rossi (fav)
+            sampleContacts[2].copy(isStarred = true), // Niccolò Verdi (fav)
+            Contact(
+                id = "4",
+                contactId = 4L,
+                displayName = "Giulia Neri",
+                phoneNumber = "320 000 1111",
+                normalizedNumber = "3200001111",
+                phoneType = PhoneType.MOBILE,
+                initials = "GN",
+                isStarred = false,
+            ),
+        )
+        vm.syncPermissions(hasContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(contacts)
+
+        // Initial alphabetical favorite order: Anna, Marco, Niccolò, then non-favorite Giulia
+        assertEquals(
+            listOf("Anna Bianchi", "Marco Rossi", "Niccolò Verdi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+
+        // Non-starred contact (Giulia, index 3) does NOT show REORDER_FAVORITE
+        vm.openContactMenuAt(3)
+        assertFalse(ContactDialogAction.REORDER_FAVORITE in vm.uiState.value.upperDialogActions)
+        vm.dismissContactDialog()
+
+        // Starred contact (Niccolò, index 2) shows REORDER_FAVORITE as shortcut '3'
+        vm.openContactMenuAt(2)
+        assertEquals(
+            listOf(
+                ContactDialogAction.EDIT,
+                ContactDialogAction.REORDER_FAVORITE,
+                ContactDialogAction.SEND_SMS,
+                ContactDialogAction.DELETE,
+            ),
+            vm.uiState.value.upperDialogActions,
+        )
+
+        // Press '3' to start reordering Niccolò Verdi
+        pressKey(vm, KeyEvent.KEYCODE_3)
+        assertTrue(vm.uiState.value.isReorderingFavorite)
+        assertEquals(2, vm.uiState.value.selectedContactIndex)
+
+        // D-Pad UP twice moves Niccolò from position 2 -> 1 -> 0 (clamped at 0)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(1, vm.uiState.value.selectedContactIndex)
+        assertEquals(
+            listOf("Anna Bianchi", "Niccolò Verdi", "Marco Rossi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(0, vm.uiState.value.selectedContactIndex)
+        assertEquals(
+            listOf("Niccolò Verdi", "Anna Bianchi", "Marco Rossi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+        // Extra UP stays clamped at 0; D-Pad LEFT/RIGHT do not leave Contacts tab
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_LEFT)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+        assertEquals(0, vm.uiState.value.selectedContactIndex)
+
+        // Confirm with OK (DPAD_CENTER) -> saves order and exits reorder mode
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertFalse(vm.uiState.value.isReorderingFavorite)
+        assertEquals("Ordine preferiti salvato", vm.uiState.value.statusBanner)
+        assertEquals(0, vm.uiState.value.selectedContactIndex)
+
+        // Refreshing contacts preserves the custom favorite order!
+        vm.setContactsInternal(contacts.shuffled())
+        assertEquals(
+            listOf("Niccolò Verdi", "Anna Bianchi", "Marco Rossi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+
+        // Start reordering Marco Rossi (index 2), jump via touch to index 1, then press BACK to cancel -> reverts!
+        vm.openContactMenuAt(2)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) // Focus REORDER_FAVORITE
+        assertEquals(ContactDialogAction.REORDER_FAVORITE, vm.uiState.value.selectedDialogAction)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(vm.uiState.value.isReorderingFavorite)
+
+        vm.moveReorderingFavoriteTo(1)
+        assertEquals(
+            listOf("Niccolò Verdi", "Marco Rossi", "Anna Bianchi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+
+        pressKey(vm, KeyEvent.KEYCODE_BACK)
+        assertFalse(vm.uiState.value.isReorderingFavorite)
+        assertEquals(
+            listOf("Niccolò Verdi", "Anna Bianchi", "Marco Rossi", "Giulia Neri"),
+            vm.uiState.value.filteredContacts.map { it.contact.displayName },
+        )
+        assertEquals(2, vm.uiState.value.selectedContactIndex)
+    }
+
+    @Test
+    fun `reordering with fewer than two favorites shows notice and starting from recents switches to contacts`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        val oneFavorite = listOf(
+            sampleContacts[0].copy(isStarred = false),
+            sampleContacts[1].copy(isStarred = true), // Marco Rossi (only favorite)
+            sampleContacts[2].copy(isStarred = false),
+        )
+        vm.syncPermissions(hasContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(oneFavorite)
+        vm.setRecentCallsInternal(sampleRecents)
+
+        // Only 1 favorite -> selecting REORDER_FAVORITE shows helpful banner without entering reorder mode
+        vm.openContactMenuAt(0)
+        vm.executeDialogAction(ContactDialogAction.REORDER_FAVORITE)
+        assertFalse(vm.uiState.value.isReorderingFavorite)
+        assertEquals("Servono almeno 2 preferiti per riordinare", vm.uiState.value.statusBanner)
+
+        // With 2 favorites, opening Marco Rossi from Recents and selecting REORDER_FAVORITE jumps to Contacts in reorder mode
+        val twoFavorites = listOf(
+            sampleContacts[0].copy(isStarred = true),
+            sampleContacts[1].copy(isStarred = true),
+            sampleContacts[2].copy(isStarred = false),
+        )
+        vm.setContactsInternal(twoFavorites)
+        vm.selectTab(DialerTab.RECENTS)
+        vm.openRecentMenuAt(0) // Marco Rossi
+        assertTrue(ContactDialogAction.REORDER_FAVORITE in vm.uiState.value.upperDialogActions)
+        vm.executeDialogAction(ContactDialogAction.REORDER_FAVORITE)
+
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+        assertTrue(vm.uiState.value.isReorderingFavorite)
+        assertEquals(1, vm.uiState.value.selectedContactIndex)
     }
 
     private fun pressKey(vm: DialerViewModel, keyCode: Int) {

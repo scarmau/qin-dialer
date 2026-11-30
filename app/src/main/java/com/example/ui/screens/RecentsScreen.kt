@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,6 +94,7 @@ import com.example.data.RecentCall
 import com.example.ui.DialerUiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -135,12 +141,24 @@ fun RecentsScreen(
                 val delta = (itemCenter - viewportCenter).toFloat()
                 if (abs(delta) > 4f) {
                     if ((delta > 0f && listState.canScrollForward) || (delta < 0f && listState.canScrollBackward)) {
-                        listState.animateScrollBy(delta)
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
                     }
                 }
             } else {
                 if (idx == 0) {
-                    listState.scrollToItem(index = 0, scrollOffset = 0)
+                    val isNearTop = listState.firstVisibleItemIndex in 1..3 ||
+                        (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0)
+                    if (isNearTop) {
+                        listState.animateScrollToItem(index = 0, scrollOffset = 0)
+                    } else {
+                        listState.scrollToItem(index = 0, scrollOffset = 0)
+                    }
                 } else {
                     val estimatedItemHeight = visibleItems.firstOrNull()?.size ?: 0
                     val centerOffset = ((viewportHeight - estimatedItemHeight) / 2).coerceAtLeast(0)
@@ -768,7 +786,7 @@ private fun RecentCallRow(
             isSelected -> MaterialTheme.colorScheme.primaryContainer
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(100),
+        animationSpec = tween(140),
         label = "recentBg",
     )
     val borderColor by animateColorAsState(
@@ -778,7 +796,7 @@ private fun RecentCallRow(
             isSelected -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
         },
-        animationSpec = tween(100),
+        animationSpec = tween(140),
         label = "recentBorder",
     )
 
@@ -818,7 +836,30 @@ private fun RecentCallRow(
         yesterdayLabel = stringResource(R.string.recents_yesterday),
     )
 
-    var titleOverflows by remember(titleText) { mutableStateOf(false) }
+    val nameScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val hasHorizontalOverflow = nameScrollState.maxValue > 0
+
+    LaunchedEffect(isSelected, titleText, hasHorizontalOverflow) {
+        nameScrollState.scrollTo(0)
+        if (!isSelected || !hasHorizontalOverflow) return@LaunchedEffect
+        val pixelsPerSecond = with(density) { 44.dp.toPx() }.coerceAtLeast(1f)
+        while (true) {
+            delay(1000L)
+            val maxScroll = nameScrollState.maxValue
+            if (maxScroll <= 0) break
+            val durationMs = ((maxScroll / pixelsPerSecond) * 1000f).toInt().coerceAtLeast(600)
+            nameScrollState.animateScrollTo(
+                value = maxScroll,
+                animationSpec = tween(
+                    durationMillis = durationMs,
+                    easing = LinearEasing,
+                ),
+            )
+            delay(1000L)
+            nameScrollState.scrollTo(0)
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -913,39 +954,55 @@ private fun RecentCallRow(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    val fadeLeft = nameScrollState.value > 0
+                    val fadeRight = hasHorizontalOverflow && nameScrollState.value < nameScrollState.maxValue
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                             .drawWithContent {
                                 drawContent()
-                                if (titleOverflows) {
+                                if (fadeLeft || fadeRight) {
+                                    val stops = buildList {
+                                        if (fadeLeft) {
+                                            add(0.0f to Color.Transparent)
+                                            add(0.10f to Color.Black)
+                                        } else {
+                                            add(0.0f to Color.Black)
+                                        }
+                                        if (fadeRight) {
+                                            add(0.82f to Color.Black)
+                                            add(1.0f to Color.Transparent)
+                                        } else {
+                                            add(1.0f to Color.Black)
+                                        }
+                                    }.toTypedArray()
                                     drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            0.0f to Color.Black,
-                                            0.76f to Color.Black,
-                                            1.0f to Color.Transparent,
-                                        ),
+                                        brush = Brush.horizontalGradient(*stops),
                                         blendMode = BlendMode.DstIn,
                                     )
                                 }
                             },
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text(
-                            text = titleText,
-                            fontFamily = if (hasSavedName) SpaceGroteskFontFamily else JetBrainsMonoFontFamily,
-                            fontSize = if (hasSavedName) 21.sp else 19.sp,
-                            lineHeight = 25.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = titleColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Clip,
-                            onTextLayout = { result ->
-                                titleOverflows = result.hasVisualOverflow
-                            },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(nameScrollState, enabled = false),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = titleText,
+                                fontFamily = if (hasSavedName) SpaceGroteskFontFamily else JetBrainsMonoFontFamily,
+                                fontSize = if (hasSavedName) 21.sp else 19.sp,
+                                lineHeight = 25.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = titleColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                            )
+                        }
                     }
 
                     if (isSelected) {

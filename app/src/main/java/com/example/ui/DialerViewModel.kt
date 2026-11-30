@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.Contact
+import com.example.data.ContactSaveTarget
 import com.example.data.ContactsRepository
 import com.example.data.DeleteContactResult
 import com.example.data.DeleteRecentsResult
@@ -28,6 +29,7 @@ import kotlinx.coroutines.launch
 
 class DialerViewModel(
     private val contactsRepository: ContactsRepository?,
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DialerUiState())
@@ -46,6 +48,7 @@ class DialerViewModel(
     private val consumedDownKeys = mutableSetOf<Int>()
     private var zeroLongPressConverted = false
     private var centerLongPressHandled = false
+    private var lastVerticalNavAtMs: Long = Long.MIN_VALUE
     private var bannerClearJob: Job? = null
     private var keyFlashJob: Job? = null
     private var multiTapCommitJob: Job? = null
@@ -54,6 +57,13 @@ class DialerViewModel(
     private var editMultiTapCommitJob: Job? = null
     private var deleteCountdownJob: Job? = null
     private var pendingWriteAction: PendingWriteAction? = null
+
+    init {
+        val savedOrder = contactsRepository?.loadFavoriteOrder().orEmpty()
+        if (savedOrder.isNotEmpty()) {
+            _uiState.update { it.copy(favoriteOrder = savedOrder) }
+        }
+    }
 
     fun syncPermissions(
         hasContacts: Boolean,
@@ -114,9 +124,14 @@ class DialerViewModel(
             if (_uiState.value.hasContactsPermission) {
                 _uiState.update { it.copy(isLoadingContacts = true) }
                 val loaded = repo.loadContacts()
-                val googleAccount = repo.findDefaultGoogleAccount()
+                val targets = repo.loadSaveTargets()
+                val fallbackGoogle = if (targets.none { it.isGoogle }) {
+                    repo.findDefaultGoogleAccount()?.name
+                } else {
+                    null
+                }
                 setContactsInternal(loaded)
-                _uiState.update { it.copy(googleAccountName = googleAccount?.name) }
+                setSaveTargetsInternal(targets, fallbackGoogle)
             }
             if (_uiState.value.hasCallLogPermission) {
                 _uiState.update { it.copy(isLoadingRecents = true) }
@@ -134,10 +149,44 @@ class DialerViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingContacts = true) }
             val loaded = repo.loadContacts()
-            val googleAccount = repo.findDefaultGoogleAccount()
+            val targets = repo.loadSaveTargets()
+            val fallbackGoogle = if (targets.none { it.isGoogle }) {
+                repo.findDefaultGoogleAccount()?.name
+            } else {
+                null
+            }
             setContactsInternal(loaded)
-            _uiState.update { it.copy(googleAccountName = googleAccount?.name) }
+            setSaveTargetsInternal(targets, fallbackGoogle)
         }
+    }
+
+    fun setSaveTargetsInternal(
+        targets: List<ContactSaveTarget>,
+        fallbackGoogleAccountName: String? = null,
+    ) {
+        val normalized = buildList {
+            if (targets.none { it.isGoogle } && !fallbackGoogleAccountName.isNullOrBlank()) {
+                add(ContactSaveTarget.google(fallbackGoogleAccountName))
+            }
+            addAll(targets)
+            if (none { it.id == ContactSaveTarget.DEVICE_TARGET_ID }) {
+                add(ContactSaveTarget.device())
+            }
+        }
+        val primaryGoogle = normalized.firstOrNull { it.isGoogle }?.accountName ?: fallbackGoogleAccountName
+        _uiState.update { state ->
+            state.copy(
+                availableSaveTargets = normalized,
+                googleAccountName = primaryGoogle,
+            )
+        }
+    }
+
+    private fun defaultSaveTarget(state: DialerUiState = _uiState.value): ContactSaveTarget {
+        return state.availableSaveTargets.firstOrNull { it.isGoogle }
+            ?: state.googleAccountName?.takeIf { it.isNotBlank() }?.let { ContactSaveTarget.google(it) }
+            ?: state.availableSaveTargets.firstOrNull()
+            ?: ContactSaveTarget.device()
     }
 
     fun refreshRecentCalls() {
@@ -154,13 +203,26 @@ class DialerViewModel(
 
     fun setContactsInternal(contacts: List<Contact>) {
         _uiState.update { state ->
-            val filteredContacts = T9Matcher.filterByText(contacts, state.contactFilterQuery)
+            val filteredContacts = T9Matcher.filterByText(
+                contacts = contacts,
+                rawQuery = state.contactFilterQuery,
+                favoriteOrder = state.favoriteOrder,
+            )
             val keypadMatches = if (state.dialedNumber.isNotEmpty()) {
                 T9Matcher.filterAndRank(contacts, state.dialedNumber)
             } else {
                 emptyList()
             }
-            val safeContactIdx = clampIndex(state.selectedContactIndex, filteredContacts.size)
+            val activeReorderKey = state.reorderingFavoriteKey?.takeIf { key ->
+                filteredContacts.any { it.contact.isStarred && it.contact.favoriteOrderKey == key }
+            }
+            val safeContactIdx = if (activeReorderKey != null) {
+                filteredContacts.indexOfFirst {
+                    it.contact.isStarred && it.contact.favoriteOrderKey == activeReorderKey
+                }.takeIf { it >= 0 } ?: clampIndex(state.selectedContactIndex, filteredContacts.size)
+            } else {
+                clampIndex(state.selectedContactIndex, filteredContacts.size)
+            }
             val safeKeypadIdx = state.selectedKeypadMatchIndex?.let { idx ->
                 if (keypadMatches.isEmpty()) null else idx.coerceIn(0, keypadMatches.lastIndex)
             }
@@ -169,6 +231,8 @@ class DialerViewModel(
                 isLoadingContacts = false,
                 filteredContacts = filteredContacts,
                 selectedContactIndex = safeContactIdx,
+                reorderingFavoriteKey = activeReorderKey,
+                favoriteOrderBeforeReorder = if (activeReorderKey != null) state.favoriteOrderBeforeReorder else null,
                 keypadMatches = keypadMatches,
                 selectedKeypadMatchIndex = safeKeypadIdx,
             )
@@ -215,6 +279,9 @@ class DialerViewModel(
     fun selectTab(tab: DialerTab) {
         commitPendingMultiTap()
         commitRecentPendingMultiTap()
+        if (_uiState.value.isReorderingFavorite) {
+            cancelReorderFavorite()
+        }
         if (pendingWriteAction == PendingWriteAction.DELETE_RECENT_CALLS) {
             pendingWriteAction = null
         }
@@ -266,12 +333,157 @@ class DialerViewModel(
     fun openContactMenuAt(index: Int) {
         commitPendingMultiTap()
         val state = _uiState.value
+        if (state.isReorderingFavorite) return
         val match = state.filteredContacts.getOrNull(index) ?: return
         _uiState.update {
             it.copy(
                 selectedContactIndex = index.coerceIn(0, it.filteredContacts.lastIndex),
                 activeContactDialog = match.contact,
                 selectedDialogAction = ContactDialogAction.EDIT,
+            )
+        }
+    }
+
+    // --- Favorite Contacts Custom Reordering ---
+
+    fun startReorderFavorite(contact: Contact) {
+        if (!contact.isStarred) return
+        multiTapCommitJob?.cancel()
+        recentMultiTapCommitJob?.cancel()
+
+        val state = _uiState.value
+        val sortedFavorites = T9Matcher.sortContactsForDisplay(
+            contacts = state.allContacts,
+            favoriteOrder = state.favoriteOrder,
+        ).filter { it.isStarred }
+
+        if (sortedFavorites.size < 2) {
+            showStatusBanner("Servono almeno 2 preferiti per riordinare")
+            return
+        }
+
+        val targetIndex = sortedFavorites.indexOfFirst { it.favoriteOrderKey == contact.favoriteOrderKey }
+            .takeIf { it >= 0 }
+            ?: sortedFavorites.indexOfFirst { it.id == contact.id }.takeIf { it >= 0 }
+            ?: sortedFavorites.indexOfFirst { it.contactId == contact.contactId }.takeIf { it >= 0 }
+            ?: return
+
+        val workingOrder = sortedFavorites.map { it.favoriteOrderKey }
+        val targetKey = workingOrder[targetIndex]
+        val filtered = T9Matcher.filterByText(
+            contacts = state.allContacts,
+            rawQuery = "",
+            favoriteOrder = workingOrder,
+        )
+
+        _uiState.update { s ->
+            s.copy(
+                activeTab = DialerTab.CONTACTS,
+                activeContactDialog = null,
+                selectedDialogAction = ContactDialogAction.EDIT,
+                contactSearchCommitted = "",
+                pendingMultiTapKey = null,
+                pendingMultiTapIndex = 0,
+                pendingMultiTapCandidates = emptyList(),
+                isRecentsSelectionMode = false,
+                selectedRecentIdsForDeletion = emptySet(),
+                favoriteOrderBeforeReorder = s.favoriteOrder,
+                favoriteOrder = workingOrder,
+                reorderingFavoriteKey = targetKey,
+                filteredContacts = filtered,
+                selectedContactIndex = targetIndex,
+            )
+        }
+    }
+
+    fun moveReorderingFavoriteUp() {
+        val state = _uiState.value
+        val key = state.reorderingFavoriteKey ?: return
+        val favorites = state.filteredContacts.filter { it.contact.isStarred }
+        val currentIdx = favorites.indexOfFirst { it.contact.favoriteOrderKey == key }
+        if (currentIdx > 0) {
+            moveReorderingFavoriteTo(currentIdx - 1)
+        }
+    }
+
+    fun moveReorderingFavoriteDown() {
+        val state = _uiState.value
+        val key = state.reorderingFavoriteKey ?: return
+        val favorites = state.filteredContacts.filter { it.contact.isStarred }
+        val currentIdx = favorites.indexOfFirst { it.contact.favoriteOrderKey == key }
+        if (currentIdx in 0 until favorites.lastIndex) {
+            moveReorderingFavoriteTo(currentIdx + 1)
+        }
+    }
+
+    fun moveReorderingFavoriteTo(targetIndex: Int) {
+        _uiState.update { state ->
+            val key = state.reorderingFavoriteKey ?: return@update state
+            val favorites = state.filteredContacts.filter { it.contact.isStarred }
+            if (favorites.size < 2) return@update state
+
+            val currentIdx = favorites.indexOfFirst { it.contact.favoriteOrderKey == key }
+            if (currentIdx < 0) return@update state
+
+            val clampedTarget = targetIndex.coerceIn(0, favorites.lastIndex)
+            if (clampedTarget == currentIdx) return@update state
+
+            val mutableKeys = favorites.map { it.contact.favoriteOrderKey }.toMutableList()
+            val moved = mutableKeys.removeAt(currentIdx)
+            mutableKeys.add(clampedTarget, moved)
+
+            val filtered = T9Matcher.filterByText(
+                contacts = state.allContacts,
+                rawQuery = "",
+                favoriteOrder = mutableKeys,
+            )
+            state.copy(
+                favoriteOrder = mutableKeys,
+                filteredContacts = filtered,
+                selectedContactIndex = clampedTarget,
+            )
+        }
+    }
+
+    fun confirmReorderFavorite() {
+        val state = _uiState.value
+        val key = state.reorderingFavoriteKey ?: return
+        val finalOrder = state.favoriteOrder
+        contactsRepository?.saveFavoriteOrder(finalOrder)
+        val finalIdx = state.filteredContacts.indexOfFirst {
+            it.contact.isStarred && it.contact.favoriteOrderKey == key
+        }.takeIf { it >= 0 } ?: clampIndex(state.selectedContactIndex, state.filteredContacts.size)
+
+        _uiState.update { s ->
+            s.copy(
+                reorderingFavoriteKey = null,
+                favoriteOrderBeforeReorder = null,
+                selectedContactIndex = finalIdx,
+            )
+        }
+        showStatusBanner("Ordine preferiti salvato")
+    }
+
+    fun cancelReorderFavorite() {
+        val state = _uiState.value
+        val key = state.reorderingFavoriteKey ?: return
+        val restoredOrder = state.favoriteOrderBeforeReorder ?: emptyList()
+        val filtered = T9Matcher.filterByText(
+            contacts = state.allContacts,
+            rawQuery = "",
+            favoriteOrder = restoredOrder,
+        )
+        val restoredIdx = filtered.indexOfFirst {
+            it.contact.isStarred && it.contact.favoriteOrderKey == key
+        }.takeIf { it >= 0 } ?: clampIndex(state.selectedContactIndex, filtered.size)
+
+        _uiState.update { s ->
+            s.copy(
+                favoriteOrder = restoredOrder,
+                filteredContacts = filtered,
+                selectedContactIndex = restoredIdx,
+                reorderingFavoriteKey = null,
+                favoriteOrderBeforeReorder = null,
             )
         }
     }
@@ -442,11 +654,14 @@ class DialerViewModel(
 
     fun openNewContactDraft(phoneNumber: String) {
         draftMultiTapCommitJob?.cancel()
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 activeContactDialog = null,
                 isNewContactButtonFocused = false,
-                newContactDraft = NewContactDraft(phoneNumber = phoneNumber.trim()),
+                newContactDraft = NewContactDraft(
+                    phoneNumber = phoneNumber.trim(),
+                    selectedTarget = defaultSaveTarget(state),
+                ),
             )
         }
     }
@@ -472,6 +687,52 @@ class DialerViewModel(
         }
     }
 
+    fun clearNewContactField(field: NewContactField) {
+        draftMultiTapCommitJob?.cancel()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val updated = when (field) {
+                NewContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = "",
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                NewContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = "",
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                NewContactField.SAVE_ACCOUNT,
+                NewContactField.FAVORITE,
+                NewContactField.ACTIONS -> draft
+            }
+            state.copy(newContactDraft = updated)
+        }
+    }
+
+    fun cycleNewContactSaveTarget(delta: Int = 1) {
+        commitDraftPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.newContactDraft ?: return@update state
+            val targets = state.availableSaveTargets
+            if (targets.size <= 1) {
+                return@update state.copy(
+                    newContactDraft = draft.copy(activeField = NewContactField.SAVE_ACCOUNT)
+                )
+            }
+            val currentIdx = targets.indexOfFirst { it.id == draft.selectedTarget.id }.coerceAtLeast(0)
+            val nextIdx = ((currentIdx + delta) % targets.size + targets.size) % targets.size
+            state.copy(
+                newContactDraft = draft.copy(
+                    selectedTarget = targets[nextIdx],
+                    activeField = NewContactField.SAVE_ACCOUNT,
+                )
+            )
+        }
+    }
+
     fun toggleNewContactFavorite() {
         commitDraftPendingMultiTap()
         _uiState.update { state ->
@@ -490,15 +751,22 @@ class DialerViewModel(
         _uiState.update { state ->
             val draft = state.newContactDraft ?: return@update state
             val chosen = draft.pendingCandidates.getOrNull(candidateIndex) ?: return@update state
-            val updatedName = (draft.committedName + chosen).take(MAX_CONTACT_NAME_LENGTH)
-            state.copy(
-                newContactDraft = draft.copy(
-                    committedName = updatedName,
+            val updated = when (draft.activeField) {
+                NewContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = (draft.firstNameCommitted + chosen).take(MAX_CONTACT_NAME_LENGTH),
                     pendingKey = null,
                     pendingIndex = 0,
                     pendingCandidates = emptyList(),
                 )
-            )
+                NewContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = (draft.lastNameCommitted + chosen).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                else -> draft
+            }
+            state.copy(newContactDraft = updated)
         }
     }
 
@@ -508,14 +776,26 @@ class DialerViewModel(
         _uiState.update { state ->
             val draft = state.newContactDraft ?: return@update state
             val pending = draft.pendingChar ?: return@update state
-            state.copy(
-                newContactDraft = draft.copy(
-                    committedName = (draft.committedName + pending).take(MAX_CONTACT_NAME_LENGTH),
+            val updated = when (draft.activeField) {
+                NewContactField.FIRST_NAME -> draft.copy(
+                    firstNameCommitted = (draft.firstNameCommitted + pending).take(MAX_CONTACT_NAME_LENGTH),
                     pendingKey = null,
                     pendingIndex = 0,
                     pendingCandidates = emptyList(),
                 )
-            )
+                NewContactField.LAST_NAME -> draft.copy(
+                    lastNameCommitted = (draft.lastNameCommitted + pending).take(MAX_CONTACT_NAME_LENGTH),
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+                else -> draft.copy(
+                    pendingKey = null,
+                    pendingIndex = 0,
+                    pendingCandidates = emptyList(),
+                )
+            }
+            state.copy(newContactDraft = updated)
         }
     }
 
@@ -525,35 +805,37 @@ class DialerViewModel(
 
         _uiState.update { state ->
             val draft = state.newContactDraft ?: return@update state
+            val isFirst = draft.activeField == NewContactField.FIRST_NAME
+            val isLast = draft.activeField == NewContactField.LAST_NAME
+            if (!isFirst && !isLast) return@update state
+
+            val currentCommitted = if (isFirst) draft.firstNameCommitted else draft.lastNameCommitted
             val isSameKey = draft.pendingKey == key && draft.pendingCandidates.isNotEmpty()
             val newCommitted: String
             val newIndex: Int
             val candidates: List<Char>
 
             if (isSameKey) {
-                newCommitted = draft.committedName
+                newCommitted = currentCommitted
                 newIndex = (draft.pendingIndex + 1) % draft.pendingCandidates.size
                 candidates = draft.pendingCandidates
             } else {
                 val prevPending = draft.pendingChar
                 val base = if (prevPending != null) {
-                    (draft.committedName + prevPending).take(MAX_CONTACT_NAME_LENGTH)
+                    (currentCommitted + prevPending).take(MAX_CONTACT_NAME_LENGTH)
                 } else {
-                    draft.committedName
+                    currentCommitted
                 }
                 if (base.length >= MAX_CONTACT_NAME_LENGTH) {
-                    return@update state.copy(
-                        newContactDraft = draft.copy(
-                            committedName = base,
-                            pendingKey = null,
-                            pendingIndex = 0,
-                            pendingCandidates = emptyList(),
-                        )
-                    )
+                    val cleared = if (isFirst) {
+                        draft.copy(firstNameCommitted = base, pendingKey = null, pendingIndex = 0, pendingCandidates = emptyList())
+                    } else {
+                        draft.copy(lastNameCommitted = base, pendingKey = null, pendingIndex = 0, pendingCandidates = emptyList())
+                    }
+                    return@update state.copy(newContactDraft = cleared)
                 }
                 newCommitted = base
                 newIndex = 0
-                // Auto-capitalize first letter of contact name and after spaces (e.g. "Mario Rossi")
                 val shouldCapitalize = newCommitted.isEmpty() || newCommitted.endsWith(' ')
                 candidates = if (shouldCapitalize) {
                     rawCandidates.map { if (it.isLetter()) it.uppercaseChar() else it }
@@ -562,14 +844,22 @@ class DialerViewModel(
                 }
             }
 
-            state.copy(
-                newContactDraft = draft.copy(
-                    committedName = newCommitted,
+            val updated = if (isFirst) {
+                draft.copy(
+                    firstNameCommitted = newCommitted,
                     pendingKey = key,
                     pendingIndex = newIndex,
                     pendingCandidates = candidates,
                 )
-            )
+            } else {
+                draft.copy(
+                    lastNameCommitted = newCommitted,
+                    pendingKey = key,
+                    pendingIndex = newIndex,
+                    pendingCandidates = candidates,
+                )
+            }
+            state.copy(newContactDraft = updated)
         }
 
         draftMultiTapCommitJob = viewModelScope.launch {
@@ -582,16 +872,32 @@ class DialerViewModel(
         draftMultiTapCommitJob?.cancel()
         _uiState.update { state ->
             val draft = state.newContactDraft ?: return@update state
-            val updatedDraft = when {
-                draft.pendingKey != null -> draft.copy(
-                    pendingKey = null,
-                    pendingIndex = 0,
-                    pendingCandidates = emptyList(),
-                )
-                draft.committedName.isNotEmpty() -> draft.copy(
-                    committedName = draft.committedName.dropLast(1),
-                )
-                else -> return@update state
+            val updatedDraft = when (draft.activeField) {
+                NewContactField.FIRST_NAME -> when {
+                    draft.pendingKey != null -> draft.copy(
+                        pendingKey = null,
+                        pendingIndex = 0,
+                        pendingCandidates = emptyList(),
+                    )
+                    draft.firstNameCommitted.isNotEmpty() -> draft.copy(
+                        firstNameCommitted = draft.firstNameCommitted.dropLast(1),
+                    )
+                    else -> return@update state
+                }
+                NewContactField.LAST_NAME -> when {
+                    draft.pendingKey != null -> draft.copy(
+                        pendingKey = null,
+                        pendingIndex = 0,
+                        pendingCandidates = emptyList(),
+                    )
+                    draft.lastNameCommitted.isNotEmpty() -> draft.copy(
+                        lastNameCommitted = draft.lastNameCommitted.dropLast(1),
+                    )
+                    else -> return@update state
+                }
+                NewContactField.SAVE_ACCOUNT,
+                NewContactField.FAVORITE,
+                NewContactField.ACTIONS -> return@update state
             }
             state.copy(newContactDraft = updatedDraft)
         }
@@ -602,9 +908,12 @@ class DialerViewModel(
         val draft = _uiState.value.newContactDraft ?: return
         if (draft.isSaving) return
 
-        val finalName = draft.fullName.trim()
+        val first = draft.firstNameCommitted.trim()
+        val last = draft.lastNameCommitted.trim()
+        val finalName = listOf(first, last).filter { it.isNotEmpty() }.joinToString(" ")
         if (finalName.isEmpty()) {
             showStatusBanner("Inserisci il nome del contatto")
+            selectNewContactField(NewContactField.FIRST_NAME)
             return
         }
 
@@ -632,7 +941,14 @@ class DialerViewModel(
                     .sortedWith(compareByDescending<Contact> { it.isStarred }.thenBy { it.displayName.lowercase() })
             )
             dismissNewContactDraft()
-            showStatusBanner("Contatto salvato")
+            val msg = when {
+                draft.selectedTarget.isGoogle && !draft.selectedTarget.accountName.isNullOrBlank() ->
+                    "Salvato su Google (${draft.selectedTarget.accountName})"
+                draft.selectedTarget.accountType != null ->
+                    "Salvato in ${draft.selectedTarget.label}"
+                else -> "Contatto salvato sul dispositivo"
+            }
+            showStatusBanner(msg)
             return
         }
 
@@ -643,7 +959,10 @@ class DialerViewModel(
             val result = repo.saveContactToGoogle(
                 displayName = finalName,
                 phoneNumber = draft.phoneNumber,
+                firstName = first,
+                lastName = last,
                 isStarred = draft.isStarred,
+                saveTarget = draft.selectedTarget,
             )
             when (result) {
                 is SaveContactResult.SavedToGoogle -> {
@@ -651,10 +970,15 @@ class DialerViewModel(
                     refreshAllData()
                     showStatusBanner("Salvato su Google (${result.accountName})")
                 }
+                is SaveContactResult.SavedToAccount -> {
+                    dismissNewContactDraft()
+                    refreshAllData()
+                    showStatusBanner("Salvato in ${result.accountLabel}")
+                }
                 SaveContactResult.SavedToDevice -> {
                     dismissNewContactDraft()
                     refreshAllData()
-                    showStatusBanner("Contatto salvato")
+                    showStatusBanner("Contatto salvato sul dispositivo")
                 }
                 SaveContactResult.PermissionDenied -> {
                     _uiState.update { state ->
@@ -685,8 +1009,8 @@ class DialerViewModel(
         }
         val repo = contactsRepository
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 activeContactDialog = null,
                 selectedDialogAction = ContactDialogAction.EDIT,
                 contactEditDraft = ContactEditDraft(
@@ -694,6 +1018,7 @@ class DialerViewModel(
                     firstNameCommitted = split.first,
                     lastNameCommitted = split.second,
                     phoneNumber = contact.phoneNumber,
+                    selectedTarget = defaultSaveTarget(state),
                     isStarred = contact.isStarred,
                     activeField = EditContactField.FIRST_NAME,
                     isLoading = repo != null && isExisting,
@@ -745,6 +1070,28 @@ class DialerViewModel(
         }
     }
 
+    fun cycleEditContactSaveTarget(delta: Int = 1) {
+        commitEditPendingMultiTap()
+        _uiState.update { state ->
+            val draft = state.contactEditDraft ?: return@update state
+            if (!draft.isNewContact) return@update state
+            val targets = state.availableSaveTargets
+            if (targets.size <= 1) {
+                return@update state.copy(
+                    contactEditDraft = draft.copy(activeField = EditContactField.SAVE_ACCOUNT)
+                )
+            }
+            val currentIdx = targets.indexOfFirst { it.id == draft.selectedTarget.id }.coerceAtLeast(0)
+            val nextIdx = ((currentIdx + delta) % targets.size + targets.size) % targets.size
+            state.copy(
+                contactEditDraft = draft.copy(
+                    selectedTarget = targets[nextIdx],
+                    activeField = EditContactField.SAVE_ACCOUNT,
+                )
+            )
+        }
+    }
+
     fun toggleEditContactFavorite() {
         commitEditPendingMultiTap()
         _uiState.update { state ->
@@ -781,6 +1128,7 @@ class DialerViewModel(
                     pendingIndex = 0,
                     pendingCandidates = emptyList(),
                 )
+                EditContactField.SAVE_ACCOUNT,
                 EditContactField.FAVORITE,
                 EditContactField.ACTIONS -> draft
             }
@@ -964,6 +1312,7 @@ class DialerViewModel(
                 } else {
                     draft
                 }
+                EditContactField.SAVE_ACCOUNT,
                 EditContactField.FAVORITE,
                 EditContactField.ACTIONS -> draft
             }
@@ -1048,6 +1397,7 @@ class DialerViewModel(
                     firstName = first,
                     lastName = last,
                     isStarred = draft.isStarred,
+                    saveTarget = draft.selectedTarget,
                 )
                 when (result) {
                     is SaveContactResult.SavedToGoogle -> {
@@ -1055,10 +1405,15 @@ class DialerViewModel(
                         refreshAllData()
                         showStatusBanner("Salvato su Google (${result.accountName})")
                     }
+                    is SaveContactResult.SavedToAccount -> {
+                        dismissContactEdit()
+                        refreshAllData()
+                        showStatusBanner("Salvato in ${result.accountLabel}")
+                    }
                     SaveContactResult.SavedToDevice -> {
                         dismissContactEdit()
                         refreshAllData()
-                        showStatusBanner("Contatto salvato")
+                        showStatusBanner("Contatto salvato sul dispositivo")
                     }
                     SaveContactResult.PermissionDenied -> {
                         _uiState.update { s ->
@@ -1122,7 +1477,7 @@ class DialerViewModel(
                     contact = contact,
                     secondsRemaining = DELETE_CONFIRM_SECONDS,
                     totalSeconds = DELETE_CONFIRM_SECONDS,
-                    focusedButtonIndex = 1,
+                    focusedButtonIndex = 0,
                     isDeleting = false,
                 ),
             )
@@ -1212,7 +1567,7 @@ class DialerViewModel(
         _uiState.update { state ->
             val chosen = state.pendingMultiTapCandidates.getOrNull(candidateIndex) ?: return@update state
             val updatedCommitted = (state.contactSearchCommitted + chosen).take(MAX_CONTACT_QUERY_LENGTH)
-            val filtered = T9Matcher.filterByText(state.allContacts, updatedCommitted)
+            val filtered = T9Matcher.filterByText(state.allContacts, updatedCommitted, state.favoriteOrder)
             state.copy(
                 contactSearchCommitted = updatedCommitted,
                 pendingMultiTapKey = null,
@@ -1272,7 +1627,7 @@ class DialerViewModel(
             }
 
             val effectiveQuery = newCommitted + candidates[newIndex]
-            val filtered = T9Matcher.filterByText(state.allContacts, effectiveQuery)
+            val filtered = T9Matcher.filterByText(state.allContacts, effectiveQuery, state.favoriteOrder)
             state.copy(
                 contactSearchCommitted = newCommitted,
                 pendingMultiTapKey = key,
@@ -1408,6 +1763,7 @@ class DialerViewModel(
                         handleEditPhoneChar(digit)
                     }
                 }
+                EditContactField.SAVE_ACCOUNT,
                 EditContactField.FAVORITE,
                 EditContactField.ACTIONS -> Unit
             }
@@ -1415,29 +1771,33 @@ class DialerViewModel(
         }
 
         if (current.newContactDraft != null) {
-            when {
-                digit in '0'..'9' -> {
-                    if (current.newContactDraft.activeField != NewContactField.NAME) {
-                        selectNewContactField(NewContactField.NAME)
-                    }
-                    handleDraftMultiTapKey(digit)
+            when (current.newContactDraft.activeField) {
+                NewContactField.FIRST_NAME,
+                NewContactField.LAST_NAME -> when {
+                    digit in '0'..'9' -> handleDraftMultiTapKey(digit)
+                    digit == '#' -> commitDraftPendingMultiTap()
                 }
-                digit == '#' -> commitDraftPendingMultiTap()
+                NewContactField.SAVE_ACCOUNT,
+                NewContactField.FAVORITE,
+                NewContactField.ACTIONS -> Unit
             }
             return
         }
 
         if (current.activeContactDialog != null) {
-            val actions = current.availableDialogActions
+            val upper = current.upperDialogActions
             when (digit) {
                 '1' -> executeDialogAction(ContactDialogAction.CALL)
-                '2' -> executeDialogAction(ContactDialogAction.EDIT)
-                '3' -> executeDialogAction(ContactDialogAction.SEND_SMS)
-                '4' -> if (ContactDialogAction.DELETE in actions) {
-                    executeDialogAction(ContactDialogAction.DELETE)
-                }
                 '0' -> dismissContactDialog()
+                in '2'..'9' -> {
+                    val idx = digit - '2'
+                    upper.getOrNull(idx)?.let { executeDialogAction(it) }
+                }
             }
+            return
+        }
+
+        if (current.isReorderingFavorite) {
             return
         }
 
@@ -1479,7 +1839,7 @@ class DialerViewModel(
             handleEditLongPressZero()
             return
         }
-        if (current.newContactDraft != null || current.activeContactDialog != null) return
+        if (current.newContactDraft != null || current.activeContactDialog != null || current.isReorderingFavorite) return
         when (current.activeTab) {
             DialerTab.KEYPAD -> {
                 _uiState.update { state ->
@@ -1503,7 +1863,7 @@ class DialerViewModel(
                 _uiState.update { state ->
                     val base = state.contactSearchCommitted
                     val updated = (base + "+").take(MAX_CONTACT_QUERY_LENGTH)
-                    val filtered = T9Matcher.filterByText(state.allContacts, updated)
+                    val filtered = T9Matcher.filterByText(state.allContacts, updated, state.favoriteOrder)
                     state.copy(
                         contactSearchCommitted = updated,
                         pendingMultiTapKey = null,
@@ -1540,7 +1900,7 @@ class DialerViewModel(
         _uiState.update { state ->
             if (state.contactSearchCommitted.length >= MAX_CONTACT_QUERY_LENGTH) return@update state
             val updated = state.contactSearchCommitted + ch
-            val filtered = T9Matcher.filterByText(state.allContacts, updated)
+            val filtered = T9Matcher.filterByText(state.allContacts, updated, state.favoriteOrder)
             state.copy(
                 contactSearchCommitted = updated,
                 filteredContacts = filtered,
@@ -1581,6 +1941,10 @@ class DialerViewModel(
             dismissContactDialog()
             return
         }
+        if (state.isReorderingFavorite) {
+            cancelReorderFavorite()
+            return
+        }
         when (state.activeTab) {
             DialerTab.KEYPAD -> {
                 if (state.dialedNumber.isNotEmpty()) {
@@ -1604,7 +1968,7 @@ class DialerViewModel(
                 multiTapCommitJob?.cancel()
                 if (state.pendingMultiTapKey != null) {
                     _uiState.update { s ->
-                        val filtered = T9Matcher.filterByText(s.allContacts, s.contactSearchCommitted)
+                        val filtered = T9Matcher.filterByText(s.allContacts, s.contactSearchCommitted, s.favoriteOrder)
                         s.copy(
                             pendingMultiTapKey = null,
                             pendingMultiTapIndex = 0,
@@ -1616,7 +1980,7 @@ class DialerViewModel(
                 } else if (state.contactSearchCommitted.isNotEmpty()) {
                     _uiState.update { s ->
                         val updated = s.contactSearchCommitted.dropLast(1)
-                        val filtered = T9Matcher.filterByText(s.allContacts, updated)
+                        val filtered = T9Matcher.filterByText(s.allContacts, updated, s.favoriteOrder)
                         s.copy(
                             contactSearchCommitted = updated,
                             filteredContacts = filtered,
@@ -1668,21 +2032,15 @@ class DialerViewModel(
             return
         }
         if (state.newContactDraft != null) {
-            draftMultiTapCommitJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    newContactDraft = it.newContactDraft?.copy(
-                        committedName = "",
-                        pendingKey = null,
-                        pendingIndex = 0,
-                        pendingCandidates = emptyList(),
-                    )
-                )
-            }
+            clearNewContactField(state.newContactDraft.activeField)
             return
         }
         if (state.activeContactDialog != null) {
             dismissContactDialog()
+            return
+        }
+        if (state.isReorderingFavorite) {
+            cancelReorderFavorite()
             return
         }
         when (state.activeTab) {
@@ -1699,7 +2057,7 @@ class DialerViewModel(
             DialerTab.CONTACTS -> {
                 multiTapCommitJob?.cancel()
                 _uiState.update { s ->
-                    val filtered = T9Matcher.filterByText(s.allContacts, "")
+                    val filtered = T9Matcher.filterByText(s.allContacts, "", s.favoriteOrder)
                     s.copy(
                         contactSearchCommitted = "",
                         pendingMultiTapKey = null,
@@ -1743,7 +2101,7 @@ class DialerViewModel(
             return
         }
         if (state.contactEditDraft != null) {
-            val fields = EditContactField.entries
+            val fields = state.contactEditDraft.availableFields
             val curIdx = fields.indexOf(state.contactEditDraft.activeField)
             if (curIdx > 0) {
                 selectEditField(fields[curIdx - 1])
@@ -1773,6 +2131,11 @@ class DialerViewModel(
                     s.copy(selectedDialogAction = next)
                 }
             }
+            return
+        }
+
+        if (state.isReorderingFavorite) {
+            moveReorderingFavoriteUp()
             return
         }
 
@@ -1837,7 +2200,7 @@ class DialerViewModel(
             return
         }
         if (state.contactEditDraft != null) {
-            val fields = EditContactField.entries
+            val fields = state.contactEditDraft.availableFields
             val curIdx = fields.indexOf(state.contactEditDraft.activeField)
             if (curIdx < fields.lastIndex) {
                 selectEditField(fields[curIdx + 1])
@@ -1863,6 +2226,11 @@ class DialerViewModel(
                 }
                 s.copy(selectedDialogAction = next)
             }
+            return
+        }
+
+        if (state.isReorderingFavorite) {
+            moveReorderingFavoriteDown()
             return
         }
 
@@ -1942,6 +2310,10 @@ class DialerViewModel(
             return
         }
 
+        if (updatedState.isReorderingFavorite) {
+            return
+        }
+
         when (updatedState.activeTab) {
             DialerTab.CONTACTS -> {
                 val highlighted = updatedState.selectedContact
@@ -2018,7 +2390,10 @@ class DialerViewModel(
             when (draft.activeField) {
                 EditContactField.FIRST_NAME -> selectEditField(EditContactField.LAST_NAME)
                 EditContactField.LAST_NAME -> selectEditField(EditContactField.PHONE_NUMBER)
-                EditContactField.PHONE_NUMBER -> selectEditField(EditContactField.FAVORITE)
+                EditContactField.PHONE_NUMBER -> selectEditField(
+                    if (draft.isNewContact) EditContactField.SAVE_ACCOUNT else EditContactField.FAVORITE
+                )
+                EditContactField.SAVE_ACCOUNT -> cycleEditContactSaveTarget(1)
                 EditContactField.FAVORITE -> toggleEditContactFavorite()
                 EditContactField.ACTIONS -> {
                     if (draft.focusedButtonIndex == 0) {
@@ -2037,7 +2412,9 @@ class DialerViewModel(
                 return
             }
             when (draft.activeField) {
-                NewContactField.NAME -> saveNewContact()
+                NewContactField.FIRST_NAME -> selectNewContactField(NewContactField.LAST_NAME)
+                NewContactField.LAST_NAME -> selectNewContactField(NewContactField.SAVE_ACCOUNT)
+                NewContactField.SAVE_ACCOUNT -> cycleNewContactSaveTarget(1)
                 NewContactField.FAVORITE -> toggleNewContactFavorite()
                 NewContactField.ACTIONS -> {
                     if (draft.focusedButtonIndex == 0) {
@@ -2052,6 +2429,11 @@ class DialerViewModel(
 
         if (state.activeContactDialog != null) {
             executeDialogAction(state.selectedDialogAction)
+            return
+        }
+
+        if (state.isReorderingFavorite) {
+            confirmReorderFavorite()
             return
         }
 
@@ -2124,6 +2506,7 @@ class DialerViewModel(
         when (action) {
             ContactDialogAction.CALL -> initiateCall(contact.phoneNumber, contact.displayName)
             ContactDialogAction.EDIT -> openEditContact(contact)
+            ContactDialogAction.REORDER_FAVORITE -> startReorderFavorite(contact)
             ContactDialogAction.SEND_SMS -> {
                 _events.tryEmit(DialerEvent.OpenSms(contact.phoneNumber))
             }
@@ -2179,6 +2562,9 @@ class DialerViewModel(
             if (keyCode == KeyEvent.KEYCODE_0 || keyCode == KeyEvent.KEYCODE_NUMPAD_0) {
                 zeroLongPressConverted = false
             }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                lastVerticalNavAtMs = Long.MIN_VALUE
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                 keyCode == KeyEvent.KEYCODE_ENTER ||
                 keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -2194,11 +2580,15 @@ class DialerViewModel(
 
         val handled = when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> {
-                onMoveSelectionUp()
+                if (shouldTriggerVerticalStep(repeatCount)) {
+                    onMoveSelectionUp()
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                onMoveSelectionDown()
+                if (shouldTriggerVerticalStep(repeatCount)) {
+                    onMoveSelectionDown()
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -2213,6 +2603,7 @@ class DialerViewModel(
                         state.contactEditDraft != null -> {
                             commitEditPendingMultiTap()
                             when (state.contactEditDraft.activeField) {
+                                EditContactField.SAVE_ACCOUNT -> cycleEditContactSaveTarget(-1)
                                 EditContactField.FAVORITE -> toggleEditContactFavorite()
                                 EditContactField.ACTIONS -> {
                                     _uiState.update { s ->
@@ -2224,17 +2615,15 @@ class DialerViewModel(
                         }
                         state.newContactDraft != null -> {
                             commitDraftPendingMultiTap()
-                            if (state.newContactDraft.activeField == NewContactField.FAVORITE) {
-                                toggleNewContactFavorite()
-                            } else {
-                                _uiState.update { s ->
-                                    s.copy(
-                                        newContactDraft = s.newContactDraft?.copy(
-                                            activeField = NewContactField.ACTIONS,
-                                            focusedButtonIndex = 1,
-                                        )
-                                    )
+                            when (state.newContactDraft.activeField) {
+                                NewContactField.SAVE_ACCOUNT -> cycleNewContactSaveTarget(-1)
+                                NewContactField.FAVORITE -> toggleNewContactFavorite()
+                                NewContactField.ACTIONS -> {
+                                    _uiState.update { s ->
+                                        s.copy(newContactDraft = s.newContactDraft?.copy(focusedButtonIndex = 1))
+                                    }
                                 }
+                                else -> Unit
                             }
                         }
                         state.activeContactDialog != null -> {
@@ -2244,6 +2633,7 @@ class DialerViewModel(
                                 }
                             }
                         }
+                        state.isReorderingFavorite -> Unit
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
                         else -> moveTabLeft()
                     }
@@ -2262,6 +2652,7 @@ class DialerViewModel(
                         state.contactEditDraft != null -> {
                             commitEditPendingMultiTap()
                             when (state.contactEditDraft.activeField) {
+                                EditContactField.SAVE_ACCOUNT -> cycleEditContactSaveTarget(1)
                                 EditContactField.FAVORITE -> toggleEditContactFavorite()
                                 EditContactField.ACTIONS -> {
                                     _uiState.update { s ->
@@ -2273,17 +2664,15 @@ class DialerViewModel(
                         }
                         state.newContactDraft != null -> {
                             commitDraftPendingMultiTap()
-                            if (state.newContactDraft.activeField == NewContactField.FAVORITE) {
-                                toggleNewContactFavorite()
-                            } else {
-                                _uiState.update { s ->
-                                    s.copy(
-                                        newContactDraft = s.newContactDraft?.copy(
-                                            activeField = NewContactField.ACTIONS,
-                                            focusedButtonIndex = 0,
-                                        )
-                                    )
+                            when (state.newContactDraft.activeField) {
+                                NewContactField.SAVE_ACCOUNT -> cycleNewContactSaveTarget(1)
+                                NewContactField.FAVORITE -> toggleNewContactFavorite()
+                                NewContactField.ACTIONS -> {
+                                    _uiState.update { s ->
+                                        s.copy(newContactDraft = s.newContactDraft?.copy(focusedButtonIndex = 0))
+                                    }
                                 }
+                                else -> Unit
                             }
                         }
                         state.activeContactDialog != null -> {
@@ -2293,6 +2682,7 @@ class DialerViewModel(
                                 }
                             }
                         }
+                        state.isReorderingFavorite -> Unit
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
                         else -> moveTabRight()
                     }
@@ -2338,6 +2728,7 @@ class DialerViewModel(
                         state.contactEditDraft != null -> saveEditedContact()
                         state.newContactDraft != null -> saveNewContact()
                         state.activeContactDialog != null -> dismissContactDialog()
+                        state.isReorderingFavorite -> confirmReorderFavorite()
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> deleteSelectedRecents()
                         state.activeTab == DialerTab.KEYPAD && state.canCreateNewContactFromDialer ->
                             openNewContactFromDialer()
@@ -2395,6 +2786,10 @@ class DialerViewModel(
                     }
                     state.activeContactDialog != null -> {
                         if (repeatCount == 0) dismissContactDialog()
+                        true
+                    }
+                    state.isReorderingFavorite -> {
+                        if (repeatCount == 0) cancelReorderFavorite()
                         true
                     }
                     state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {
@@ -2472,6 +2867,7 @@ class DialerViewModel(
                     EditContactField.FIRST_NAME -> editDraft.firstNameDisplay.isNotEmpty()
                     EditContactField.LAST_NAME -> editDraft.lastNameDisplay.isNotEmpty()
                     EditContactField.PHONE_NUMBER -> editDraft.phoneNumber.isNotEmpty()
+                    EditContactField.SAVE_ACCOUNT,
                     EditContactField.FAVORITE,
                     EditContactField.ACTIONS -> false
                 }
@@ -2484,9 +2880,16 @@ class DialerViewModel(
                 true
             }
             draft != null -> {
-                if (draft.activeField == NewContactField.NAME && draft.fullName.isNotEmpty()) {
+                val hasActiveContent = when (draft.activeField) {
+                    NewContactField.FIRST_NAME -> draft.firstNameDisplay.isNotEmpty()
+                    NewContactField.LAST_NAME -> draft.lastNameDisplay.isNotEmpty()
+                    NewContactField.SAVE_ACCOUNT,
+                    NewContactField.FAVORITE,
+                    NewContactField.ACTIONS -> false
+                }
+                if (hasActiveContent) {
                     if (repeatCount == 0) handleDraftBackspace()
-                    else if (repeatCount == 3) onClearAll()
+                    else if (repeatCount == 3) clearNewContactField(draft.activeField)
                 } else {
                     if (repeatCount == 0) dismissNewContactDraft()
                 }
@@ -2494,6 +2897,10 @@ class DialerViewModel(
             }
             state.activeContactDialog != null -> {
                 if (repeatCount == 0) dismissContactDialog()
+                true
+            }
+            state.isReorderingFavorite -> {
+                if (repeatCount == 0) cancelReorderFavorite()
                 true
             }
             state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {
@@ -2538,6 +2945,20 @@ class DialerViewModel(
         initials = T9Matcher.computeInitials(displayName.ifBlank { phoneNumber }),
     )
 
+    private fun shouldTriggerVerticalStep(repeatCount: Int): Boolean {
+        val now = clockMillis()
+        if (repeatCount == 0) {
+            lastVerticalNavAtMs = now
+            return true
+        }
+        val elapsed = now - lastVerticalNavAtMs
+        if (lastVerticalNavAtMs == Long.MIN_VALUE || elapsed >= DPAD_HOLD_STEP_INTERVAL_MS) {
+            lastVerticalNavAtMs = now
+            return true
+        }
+        return false
+    }
+
     private fun clampIndex(index: Int, size: Int): Int {
         return if (size <= 0) 0 else index.coerceIn(0, size - 1)
     }
@@ -2545,6 +2966,7 @@ class DialerViewModel(
     companion object {
         const val MULTI_TAP_TIMEOUT_MS = 850L
         const val DELETE_CONFIRM_SECONDS = 5
+        const val DPAD_HOLD_STEP_INTERVAL_MS = 165L
         private const val MAX_CONTACT_QUERY_LENGTH = 28
         private const val MAX_CONTACT_NAME_LENGTH = 40
     }

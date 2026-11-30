@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +52,7 @@ import com.example.data.Contact
 import com.example.ui.DialerUiState
 import com.example.ui.components.ContactRow
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 
 private val KeypadDigitRows = listOf(
     listOf('1', '2', '3'),
@@ -227,17 +229,19 @@ fun KeypadScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (isUltraTight) 42.dp else 48.dp)
+                    .heightIn(min = if (isUltraTight) 48.dp else 56.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .combinedClickable(onClick = onCallPressed)
                     .testTag("keypad_call_button"),
                 shape = RoundedCornerShape(percent = 50),
                 color = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+                shadowElevation = 6.dp,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = if (isUltraTight) 6.dp else 10.dp),
+                        .padding(horizontal = 16.dp, vertical = if (isUltraTight) 8.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -245,14 +249,17 @@ fun KeypadScreen(
                         imageVector = Icons.Filled.Call,
                         contentDescription = stringResource(R.string.cd_call_action),
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(if (isUltraTight) 24.dp else 28.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = state.selectedKeypadContact?.displayName
                             ?: stringResource(R.string.keypad_call_button),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = if (isUltraTight) 19.sp else 22.sp,
+                        lineHeight = if (isUltraTight) 22.sp else 25.sp,
+                        letterSpacing = 1.sp,
+                        fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

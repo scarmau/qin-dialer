@@ -110,18 +110,62 @@ object T9Matcher {
         return String(Character.toChars(Character.toUpperCase(codePoint)))
     }
 
+    fun sortContactsForDisplay(
+        contacts: List<Contact>,
+        favoriteOrder: List<String> = emptyList(),
+    ): List<Contact> {
+        if (favoriteOrder.isEmpty()) {
+            return contacts.sortedWith(
+                compareByDescending<Contact> { it.isStarred }
+                    .thenBy { it.displayName.lowercase() }
+            )
+        }
+        val (exactRank, contactIdRank) = buildFavoriteRankMaps(favoriteOrder)
+        return contacts.sortedWith(
+            compareByDescending<Contact> { it.isStarred }
+                .thenBy { resolveFavoriteRank(it, exactRank, contactIdRank) }
+                .thenBy { it.displayName.lowercase() }
+        )
+    }
+
+    private fun buildFavoriteRankMaps(favoriteOrder: List<String>): Pair<Map<String, Int>, Map<Long, Int>> {
+        val exactRank = HashMap<String, Int>(favoriteOrder.size * 2)
+        val contactIdRank = HashMap<Long, Int>(favoriteOrder.size * 2)
+        favoriteOrder.forEachIndexed { idx, key ->
+            exactRank.putIfAbsent(key, idx)
+            val sep = key.indexOf('|')
+            if (sep > 0) {
+                key.substring(0, sep).toLongOrNull()?.let { cid ->
+                    contactIdRank.putIfAbsent(cid, idx)
+                }
+            }
+        }
+        return exactRank to contactIdRank
+    }
+
+    private fun resolveFavoriteRank(
+        contact: Contact,
+        exactRank: Map<String, Int>,
+        contactIdRank: Map<Long, Int>,
+    ): Int {
+        if (!contact.isStarred) return Int.MAX_VALUE
+        return exactRank[contact.favoriteOrderKey]
+            ?: contactIdRank[contact.contactId]
+            ?: Int.MAX_VALUE
+    }
+
     /**
      * Text-based contact search used on the Contatti screen (accent-insensitive).
      * Ranks: full-name prefix > word prefix > multi-word prefix > name substring > phone number match.
      */
-    fun filterByText(contacts: List<Contact>, rawQuery: String): List<ContactMatch> {
+    fun filterByText(
+        contacts: List<Contact>,
+        rawQuery: String,
+        favoriteOrder: List<String> = emptyList(),
+    ): List<ContactMatch> {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty()) {
-            return contacts
-                .sortedWith(
-                    compareByDescending<Contact> { it.isStarred }
-                        .thenBy { it.displayName.lowercase() }
-                )
+            return sortContactsForDisplay(contacts, favoriteOrder)
                 .map { ContactMatch(contact = it) }
         }
 
@@ -194,9 +238,16 @@ object T9Matcher {
             }
         }
 
+        val (exactRank, contactIdRank) = if (favoriteOrder.isNotEmpty()) {
+            buildFavoriteRankMaps(favoriteOrder)
+        } else {
+            emptyMap<String, Int>() to emptyMap<Long, Int>()
+        }
+
         return results.sortedWith(
             compareBy<ContactMatch> { it.score }
                 .thenByDescending { it.contact.isStarred }
+                .thenBy { resolveFavoriteRank(it.contact, exactRank, contactIdRank) }
                 .thenBy { it.contact.displayName.lowercase() }
         )
     }

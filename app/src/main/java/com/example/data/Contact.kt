@@ -16,7 +16,10 @@ data class Contact(
     val phoneType: PhoneType,
     val initials: String,
     val isStarred: Boolean = false,
-)
+) {
+    val favoriteOrderKey: String
+        get() = if (contactId > 0L) "$contactId|$normalizedNumber" else id
+}
 
 data class ContactMatch(
     val contact: Contact,
