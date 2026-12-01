@@ -341,20 +341,18 @@ class DialerViewModel(
         }
     }
 
-    private fun moveTabLeft() {
+    fun moveTabLeft() {
         val tabs = DialerTab.entries
         val curIdx = tabs.indexOf(_uiState.value.activeTab)
-        if (curIdx > 0) {
-            selectTab(tabs[curIdx - 1])
-        }
+        val prevIdx = (curIdx - 1 + tabs.size) % tabs.size
+        selectTab(tabs[prevIdx])
     }
 
-    private fun moveTabRight() {
+    fun moveTabRight() {
         val tabs = DialerTab.entries
         val curIdx = tabs.indexOf(_uiState.value.activeTab)
-        if (curIdx < tabs.lastIndex) {
-            selectTab(tabs[curIdx + 1])
-        }
+        val nextIdx = (curIdx + 1) % tabs.size
+        selectTab(tabs[nextIdx])
     }
 
     fun selectContactAt(index: Int) {

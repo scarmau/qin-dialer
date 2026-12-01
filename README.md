@@ -64,7 +64,7 @@ Qin Dialer automatically follows the **device system language** when supported (
 
 | Physical Key | Action |
 | :--- | :--- |
-| **D-Pad Left / Right** | Switch tabs (**Phone** · **Contacts** · **Recents**) or move focus between buttons |
+| **D-Pad Left / Right** | Switch tabs with infinite wrap-around (**Phone** · **Contacts** · **Recents**) or move focus between buttons |
 | **D-Pad Up / Down** | Navigate lists, form fields, language picker, or menu actions; move favorite up/down while reordering |
 | **OK / Center Key (Short Press)** | Open contact menu (on key release in *Contacts*/*Recents*), confirm action, or toggle checkbox/Favorite |
 | **OK / Center Key (Long Press)** | In *Contacts* and *Recents*, enter multi-select mode directly without opening the contact menu |

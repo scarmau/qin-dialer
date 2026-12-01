@@ -1172,6 +1172,31 @@ class T9AndNavigationTest {
         assertEquals("Marco Rossi", vm.uiState.value.activeContactDialog?.displayName)
     }
 
+    @Test
+    fun `dpad left and right wrap infinitely across phone contacts and recents tabs`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(hasContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(sampleContacts)
+        vm.setRecentCallsInternal(sampleRecents)
+
+        // Starts on CONTACTS; DPAD_RIGHT wraps RECENTS -> KEYPAD -> CONTACTS
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(DialerTab.RECENTS, vm.uiState.value.activeTab)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(DialerTab.KEYPAD, vm.uiState.value.activeTab)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+
+        // DPAD_LEFT wraps KEYPAD -> RECENTS -> CONTACTS
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(DialerTab.KEYPAD, vm.uiState.value.activeTab)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(DialerTab.RECENTS, vm.uiState.value.activeTab)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+    }
+
     private fun pressKey(vm: DialerViewModel, keyCode: Int) {
         vm.handleHardwareKeyEvent(keyCode, KeyEvent.ACTION_DOWN, 0)
         vm.handleHardwareKeyEvent(keyCode, KeyEvent.ACTION_UP, 0)

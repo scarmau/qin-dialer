@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +29,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -138,10 +143,40 @@ fun QinDialerApp(
                 }
             }
 
+            val canSwipeTabs = !state.isReorderingFavorite &&
+                !state.isContactsSelectionMode &&
+                !state.isRecentsSelectionMode &&
+                state.activeContactDialog == null &&
+                state.contactsOptionsMenu == null &&
+                state.contactEditDraft == null &&
+                state.newContactDraft == null &&
+                state.deleteContactConfirmation == null
+            val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+            val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .pointerInput(canSwipeTabs, isRtl) {
+                        if (!canSwipeTabs) return@pointerInput
+                        var accumulatedDragX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { accumulatedDragX = 0f },
+                            onDragCancel = { accumulatedDragX = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                accumulatedDragX += dragAmount
+                            },
+                            onDragEnd = {
+                                if (accumulatedDragX <= -swipeThresholdPx) {
+                                    if (isRtl) viewModel.moveTabLeft() else viewModel.moveTabRight()
+                                } else if (accumulatedDragX >= swipeThresholdPx) {
+                                    if (isRtl) viewModel.moveTabRight() else viewModel.moveTabLeft()
+                                }
+                                accumulatedDragX = 0f
+                            },
+                        )
+                    },
             ) {
                 when (state.activeTab) {
                     DialerTab.KEYPAD -> KeypadScreen(
