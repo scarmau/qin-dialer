@@ -18,14 +18,9 @@ Designed with a high-contrast dark interface tailored for small screens and magn
   * On-demand Multi-Tap search: the search bar appears automatically only when you start typing.
   * Matching **3-Dots Options Menu** in the header (Refresh, Select, Language).
   * **Multi-Selection & Batch Delete**: enter via the options menu or long press (touch or physical OK key) to delete multiple call-log entries at once.
-* **Options Menu & Multi-Language Support (10 Languages)**
+* **Options Menu & Multi-Language Support**
   * Shared **3-dots (`⋮`) Options Menu** available in both **Contacts** and **Recents** (also accessible via the physical **Menu / Soft Left** key) for **Refresh**, **Select**, and **Language**.
-  * Defaults automatically to the device language when supported, falling back to **English**.
-  * Language picker organized with **System default** on top, followed by regional groups:
-    * **Europe:** English, Italiano, Español, Français, Deutsch, Português
-    * **Asia:** 简体中文 (Chinese Simplified), 日本語 (Japanese), 한국어 (Korean)
-    * **Middle East:** العربية (Arabic)
-  * Navigated cleanly with D-Pad Up/Down + OK or touch.
+  * Defaults automatically to the device language when supported, falling back to **English**, and supports switching between 10 languages in-app via D-Pad or touch.
 * **Phone Keypad & T9 Search**
   * Live T9 dialing and contact matching across names and numbers.
   * Long-press `0` to insert the international `+` prefix.
@@ -42,6 +37,26 @@ Designed with a high-contrast dark interface tailored for small screens and magn
   * Smooth mid-screen centered scrolling when navigating lists with arrow keys.
   * Short-press **OK** opens the contact menu cleanly on key release, so holding **OK** enters multi-selection without flashing the contact menu first.
   * Single touch selects an item; second touch opens the contact action menu.
+
+---
+
+## Supported Languages
+
+Qin Dialer automatically follows the **device system language** when supported (falling back to **English** otherwise) and lets you switch language anytime from the **3-dots (`⋮`) menu → Language**:
+
+| Region | Language | Native Name | Locale |
+| :--- | :--- | :--- | :--- |
+| **Default** | System Default | Follow device language | Auto |
+| **Europe** | English | English | `en` |
+| **Europe** | Italian | Italiano | `it` |
+| **Europe** | Spanish | Español | `es` |
+| **Europe** | French | Français | `fr` |
+| **Europe** | German | Deutsch | `de` |
+| **Europe** | Portuguese | Português | `pt` |
+| **Asia** | Chinese (Simplified) | 简体中文 | `zh-CN` |
+| **Asia** | Japanese | 日本語 | `ja` |
+| **Asia** | Korean | 한국어 | `ko` |
+| **Middle East** | Arabic | العربية | `ar` |
 
 ---
 
