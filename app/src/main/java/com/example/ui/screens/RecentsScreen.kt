@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -114,6 +115,7 @@ fun RecentsScreen(
     onPickMultiTapCandidate: (Int) -> Unit,
     onClearFilter: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenOptionsMenu: () -> Unit,
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -203,6 +205,7 @@ fun RecentsScreen(
                     RecentsTitleHeader(
                         selectedIndex = state.selectedRecentIndex,
                         totalCount = recents.size,
+                        onOpenOptionsMenu = onOpenOptionsMenu,
                     )
                 }
             }
@@ -543,6 +546,7 @@ private fun RecentsSelectionActionBar(
 private fun RecentsTitleHeader(
     selectedIndex: Int,
     totalCount: Int,
+    onOpenOptionsMenu: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -553,7 +557,7 @@ private fun RecentsTitleHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 3.dp),
+                .padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -602,6 +606,19 @@ private fun RecentsTitleHeader(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
+            }
+            IconButton(
+                onClick = onOpenOptionsMenu,
+                modifier = Modifier
+                    .size(38.dp)
+                    .testTag("recents_options_menu_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.cd_recents_options),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
         HorizontalDivider(

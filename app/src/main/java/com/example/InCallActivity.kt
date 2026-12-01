@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -9,9 +10,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.i18n.AppLanguageManager
 import com.example.telecom.CallManager
 import com.example.telecom.CallPhase
 import com.example.ui.screens.InCallScreen
@@ -30,6 +35,10 @@ class InCallActivity : ComponentActivity() {
 
     private val consumedDownKeys = mutableSetOf<Int>()
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguageManager.wrapBaseContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -41,27 +50,29 @@ class InCallActivity : ComponentActivity() {
         configureLockScreenDisplay()
 
         setContent {
-            QinDialerTheme(darkTheme = true) {
-                val callState by CallManager.callState.collectAsStateWithLifecycle()
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                QinDialerTheme(darkTheme = true) {
+                    val callState by CallManager.callState.collectAsStateWithLifecycle()
 
-                // Keep "Chiamata terminata" visible clearly before closing
-                LaunchedEffect(callState.phase) {
-                    if (callState.phase == CallPhase.DISCONNECTED || callState.phase == CallPhase.IDLE) {
-                        delay(2600L)
-                        CallManager.resetIfDisconnected()
-                        finish()
+                    // Keep "Chiamata terminata" visible clearly before closing
+                    LaunchedEffect(callState.phase) {
+                        if (callState.phase == CallPhase.DISCONNECTED || callState.phase == CallPhase.IDLE) {
+                            delay(2600L)
+                            CallManager.resetIfDisconnected()
+                            finish()
+                        }
                     }
-                }
 
-                InCallScreen(
-                    state = callState,
-                    onAnswer = CallManager::answer,
-                    onHangUp = CallManager::hangUp,
-                    onToggleSpeaker = CallManager::toggleSpeaker,
-                    onToggleKeypad = CallManager::toggleKeypad,
-                    onToggleMute = CallManager::toggleMute,
-                    onSendDtmf = CallManager::sendDtmfTone,
-                )
+                    InCallScreen(
+                        state = callState,
+                        onAnswer = CallManager::answer,
+                        onHangUp = CallManager::hangUp,
+                        onToggleSpeaker = CallManager::toggleSpeaker,
+                        onToggleKeypad = CallManager::toggleKeypad,
+                        onToggleMute = CallManager::toggleMute,
+                        onSendDtmf = CallManager::sendDtmfTone,
+                    )
+                }
             }
         }
         disableViewTreeFocusTraversal()

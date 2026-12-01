@@ -40,6 +40,7 @@ import com.example.telecom.CallManager
 import com.example.ui.components.BottomTabBar
 import com.example.ui.components.ContactActionOverlay
 import com.example.ui.components.ContactEditOverlay
+import com.example.ui.components.ContactsOptionsOverlay
 import com.example.ui.components.DeleteContactOverlay
 import com.example.ui.components.NewContactOverlay
 import com.example.ui.screens.ContactsScreen
@@ -169,12 +170,19 @@ fun QinDialerApp(
                         state = state,
                         onSelectIndex = viewModel::selectContactAt,
                         onOpenContactMenu = viewModel::openContactMenuAt,
+                        onLongPressContact = viewModel::enterContactsSelectionMode,
+                        onToggleSelectContact = viewModel::toggleContactSelectionAt,
+                        onToggleSelectAllContacts = viewModel::toggleSelectAllContacts,
+                        onCancelSelection = viewModel::exitContactsSelectionMode,
+                        onDeleteSelectedContacts = viewModel::deleteSelectedContacts,
                         onCallContact = { contact ->
                             viewModel.initiateCall(contact.phoneNumber, contact.displayName)
                         },
                         onPickMultiTapCandidate = viewModel::pickMultiTapCandidate,
                         onClearFilter = viewModel::onClearAll,
                         onRefresh = viewModel::refreshContacts,
+                        onOpenOptionsMenu = viewModel::openContactsOptionsMenu,
+                        onSearchBarTap = viewModel::onContactsSearchBarTapped,
                         onRequestPermissions = viewModel::requestPermissions,
                         onMoveFavoriteUp = viewModel::moveReorderingFavoriteUp,
                         onMoveFavoriteDown = viewModel::moveReorderingFavoriteDown,
@@ -195,27 +203,37 @@ fun QinDialerApp(
                         onPickMultiTapCandidate = viewModel::pickRecentMultiTapCandidate,
                         onClearFilter = viewModel::onClearAll,
                         onRefresh = viewModel::refreshRecentCalls,
+                        onOpenOptionsMenu = viewModel::openContactsOptionsMenu,
                         onRequestPermissions = viewModel::requestPermissions,
                     )
                 }
 
                 // Transient calling/status banner
                 this@Column.AnimatedVisibility(
-                    visible = state.statusBanner != null,
+                    visible = state.statusBannerMessage != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    state.statusBanner?.let { banner ->
+                    state.statusBannerMessage?.let { banner ->
+                        val bannerText = if (banner.resId != null) {
+                            if (banner.formatArgs.isEmpty()) {
+                                stringResource(banner.resId)
+                            } else {
+                                stringResource(banner.resId, *banner.formatArgs.toTypedArray())
+                            }
+                        } else {
+                            banner.fallbackText
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             tonalElevation = 6.dp,
                         ) {
                             Text(
-                                text = banner,
+                                text = bannerText,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -230,6 +248,18 @@ fun QinDialerApp(
             BottomTabBar(
                 activeTab = state.activeTab,
                 onSelectTab = viewModel::selectTab,
+            )
+        }
+
+        state.contactsOptionsMenu?.let { menuState ->
+            ContactsOptionsOverlay(
+                menuState = menuState,
+                activeTab = state.activeTab,
+                selectedLanguage = state.selectedLanguage,
+                onActionSelected = viewModel::executeOptionsAction,
+                onSelectLanguage = viewModel::selectAppLanguage,
+                onBackFromLanguagePicker = viewModel::backFromLanguagePicker,
+                onDismiss = viewModel::dismissContactsOptionsMenu,
             )
         }
 

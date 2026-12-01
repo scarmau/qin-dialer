@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -32,8 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
@@ -47,10 +51,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -68,6 +80,7 @@ import com.example.ui.DialerUiState
 import com.example.ui.components.ContactRow
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
@@ -75,10 +88,17 @@ fun ContactsScreen(
     state: DialerUiState,
     onSelectIndex: (Int) -> Unit,
     onOpenContactMenu: (Int) -> Unit,
+    onLongPressContact: (Int) -> Unit,
+    onToggleSelectContact: (Int) -> Unit,
+    onToggleSelectAllContacts: () -> Unit,
+    onCancelSelection: () -> Unit,
+    onDeleteSelectedContacts: () -> Unit,
     onCallContact: (Contact) -> Unit,
     onPickMultiTapCandidate: (Int) -> Unit,
     onClearFilter: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenOptionsMenu: () -> Unit,
+    onSearchBarTap: () -> Unit,
     onRequestPermissions: () -> Unit,
     onMoveFavoriteUp: () -> Unit,
     onMoveFavoriteDown: () -> Unit,
@@ -88,6 +108,11 @@ fun ContactsScreen(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    val isSelectionMode = state.isContactsSelectionMode
+    val selectedIds = state.selectedContactIdsForDeletion
+    val allVisibleSelected = state.filteredContacts.isNotEmpty() &&
+        state.filteredContacts.all { it.contact.contactId > 0L && it.contact.contactId in selectedIds }
     val favoriteContacts = if (state.contactFilterQuery.isEmpty()) {
         state.filteredContacts.filter { it.contact.isStarred }
     } else {
@@ -171,36 +196,47 @@ fun ContactsScreen(
                 .widthIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (state.isReorderingFavorite) {
-                FavoriteReorderBar(
-                    currentPosition = reorderingIndex + 1,
-                    totalFavorites = favoriteCount,
-                    onConfirm = onConfirmReorderFavorite,
-                    onCancel = onCancelReorderFavorite,
-                )
-            } else {
-                ContactsSearchBar(
-                    committedText = state.contactSearchCommitted,
-                    pendingChar = state.pendingMultiTapChar,
-                    selectedIndex = state.selectedContactIndex,
-                    totalCount = state.filteredContacts.size,
-                    hasPermission = state.hasContactsPermission,
-                    onClearFilter = onClearFilter,
-                    onRefresh = onRefresh,
-                )
-
-                // Compact inline multi-tap letter picker strip (visible only while cycling a key)
-                AnimatedVisibility(
-                    visible = state.pendingMultiTapCandidates.isNotEmpty(),
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
-                    MultiTapCandidateStrip(
-                        activeKey = state.pendingMultiTapKey,
-                        candidates = state.pendingMultiTapCandidates,
-                        selectedIndex = state.pendingMultiTapIndex,
-                        onPickCandidate = onPickMultiTapCandidate,
+            when {
+                state.isReorderingFavorite -> {
+                    FavoriteReorderBar(
+                        currentPosition = reorderingIndex + 1,
+                        totalFavorites = favoriteCount,
+                        onConfirm = onConfirmReorderFavorite,
+                        onCancel = onCancelReorderFavorite,
                     )
+                }
+                isSelectionMode -> {
+                    ContactsSelectionHeader(
+                        selectedCount = selectedIds.size,
+                        allSelected = allVisibleSelected,
+                        onCloseSelection = onCancelSelection,
+                        onToggleSelectAll = onToggleSelectAllContacts,
+                    )
+                }
+                else -> {
+                    ContactsSearchBar(
+                        committedText = state.contactSearchCommitted,
+                        pendingChar = state.pendingMultiTapChar,
+                        selectedIndex = state.selectedContactIndex,
+                        totalCount = state.filteredContacts.size,
+                        onClearFilter = onClearFilter,
+                        onOpenOptionsMenu = onOpenOptionsMenu,
+                        onSearchBarTap = onSearchBarTap,
+                    )
+
+                    // Compact inline multi-tap letter picker strip (visible only while cycling a key)
+                    AnimatedVisibility(
+                        visible = state.pendingMultiTapCandidates.isNotEmpty(),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        MultiTapCandidateStrip(
+                            activeKey = state.pendingMultiTapKey,
+                            candidates = state.pendingMultiTapCandidates,
+                            selectedIndex = state.pendingMultiTapIndex,
+                            onPickCandidate = onPickMultiTapCandidate,
+                        )
+                    }
                 }
             }
 
@@ -255,6 +291,7 @@ fun ContactsScreen(
                                     val isSelected = index == state.selectedContactIndex
                                     val isBeingReordered = state.isReorderingFavorite &&
                                         match.contact.favoriteOrderKey == state.reorderingFavoriteKey
+                                    val isChecked = match.contact.contactId in selectedIds
                                     ContactRow(
                                         match = match,
                                         isSelected = isSelected && !state.isReorderingFavorite,
@@ -269,13 +306,28 @@ fun ContactsScreen(
                                         canMoveDown = index < favoriteContacts.lastIndex,
                                         onMoveUp = if (isBeingReordered) onMoveFavoriteUp else null,
                                         onMoveDown = if (isBeingReordered) onMoveFavoriteDown else null,
+                                        isSelectionMode = isSelectionMode,
+                                        isCheckedForDeletion = isChecked,
                                         onSelect = {
                                             when {
                                                 isBeingReordered -> onConfirmReorderFavorite()
                                                 state.isReorderingFavorite -> onMoveFavoriteTo(index)
+                                                isSelectionMode -> onToggleSelectContact(index)
                                                 isSelected -> onOpenContactMenu(index)
                                                 else -> onSelectIndex(index)
                                             }
+                                        },
+                                        onLongPress = if (!state.isReorderingFavorite) {
+                                            {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (isSelectionMode) {
+                                                    onToggleSelectContact(index)
+                                                } else {
+                                                    onLongPressContact(index)
+                                                }
+                                            }
+                                        } else {
+                                            null
                                         },
                                         onCall = { onCallContact(match.contact) },
                                         modifier = Modifier.animateItem(),
@@ -296,17 +348,32 @@ fun ContactsScreen(
                                         val globalIndex = favoriteCount + localIndex
                                         val isSelected = !state.isReorderingFavorite &&
                                             globalIndex == state.selectedContactIndex
+                                        val isChecked = match.contact.contactId in selectedIds
                                         ContactRow(
                                             match = match,
                                             isSelected = isSelected,
                                             compact = false,
                                             clickEnabled = !state.isReorderingFavorite,
+                                            isSelectionMode = isSelectionMode,
+                                            isCheckedForDeletion = isChecked,
                                             onSelect = {
-                                                if (isSelected) {
-                                                    onOpenContactMenu(globalIndex)
-                                                } else {
-                                                    onSelectIndex(globalIndex)
+                                                when {
+                                                    isSelectionMode -> onToggleSelectContact(globalIndex)
+                                                    isSelected -> onOpenContactMenu(globalIndex)
+                                                    else -> onSelectIndex(globalIndex)
                                                 }
+                                            },
+                                            onLongPress = if (!state.isReorderingFavorite) {
+                                                {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (isSelectionMode) {
+                                                        onToggleSelectContact(globalIndex)
+                                                    } else {
+                                                        onLongPressContact(globalIndex)
+                                                    }
+                                                }
+                                            } else {
+                                                null
                                             },
                                             onCall = { onCallContact(match.contact) },
                                             modifier = Modifier.alpha(if (state.isReorderingFavorite) 0.35f else 1f),
@@ -319,15 +386,26 @@ fun ContactsScreen(
                                     key = { _, item -> "contact_${item.contact.id}" },
                                 ) { index, match ->
                                     val isSelected = index == state.selectedContactIndex
+                                    val isChecked = match.contact.contactId in selectedIds
                                     ContactRow(
                                         match = match,
                                         isSelected = isSelected,
                                         compact = false,
+                                        isSelectionMode = isSelectionMode,
+                                        isCheckedForDeletion = isChecked,
                                         onSelect = {
-                                            if (isSelected) {
-                                                onOpenContactMenu(index)
+                                            when {
+                                                isSelectionMode -> onToggleSelectContact(index)
+                                                isSelected -> onOpenContactMenu(index)
+                                                else -> onSelectIndex(index)
+                                            }
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (isSelectionMode) {
+                                                onToggleSelectContact(index)
                                             } else {
-                                                onSelectIndex(index)
+                                                onLongPressContact(index)
                                             }
                                         },
                                         onCall = { onCallContact(match.contact) },
@@ -335,6 +413,247 @@ fun ContactsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Dedicated bottom action bar while selecting contacts to delete
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                ContactsSelectionActionBar(
+                    selectedCount = selectedIds.size,
+                    isDeleting = state.isDeletingContacts,
+                    onCancel = onCancelSelection,
+                    onDelete = onDeleteSelectedContacts,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactsSelectionHeader(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onCloseSelection: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("contacts_selection_header"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IconButton(
+                onClick = onCloseSelection,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("contacts_selection_close"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.cd_exit_selection),
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Text(
+                text = if (selectedCount == 1) {
+                    stringResource(R.string.contacts_selection_count_one)
+                } else {
+                    stringResource(R.string.contacts_selection_count_many, selectedCount)
+                },
+                fontFamily = SpaceGroteskFontFamily,
+                fontSize = 19.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("contacts_selection_count_text"),
+            )
+
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable(onClick = onToggleSelectAll)
+                    .testTag("contacts_select_all_button"),
+                shape = RoundedCornerShape(percent = 50),
+                color = if (allSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (allSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SelectAll,
+                        contentDescription = null,
+                        tint = if (allSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (allSelected) {
+                            stringResource(R.string.contacts_deselect_all)
+                        } else {
+                            stringResource(R.string.contacts_select_all)
+                        },
+                        fontFamily = SpaceGroteskFontFamily,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (allSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 1.5.dp,
+            color = MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
+        )
+    }
+}
+
+@Composable
+private fun ContactsSelectionActionBar(
+    selectedCount: Int,
+    isDeleting: Boolean,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val canDelete = selectedCount > 0 && !isDeleting
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("contacts_selection_action_bar"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        tonalElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(0.85f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable(enabled = !isDeleting, onClick = onCancel)
+                    .testTag("contacts_selection_cancel"),
+                shape = RoundedCornerShape(percent = 50),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.recents_cancel_selection),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1.35f)
+                    .heightIn(min = 50.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable(enabled = canDelete, onClick = onDelete)
+                    .testTag("contacts_selection_delete"),
+                shape = RoundedCornerShape(percent = 50),
+                color = if (canDelete) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                shadowElevation = if (canDelete) 4.dp else 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    if (isDeleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onError,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.recents_delete_button),
+                            tint = if (canDelete) {
+                                MaterialTheme.colorScheme.onError
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (selectedCount > 0) {
+                                stringResource(R.string.recents_delete_selected, selectedCount)
+                            } else {
+                                stringResource(R.string.recents_delete_button)
+                            },
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (canDelete) {
+                                MaterialTheme.colorScheme.onError
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -515,13 +834,23 @@ private fun ContactsSearchBar(
     pendingChar: Char?,
     selectedIndex: Int,
     totalCount: Int,
-    hasPermission: Boolean,
     onClearFilter: () -> Unit,
-    onRefresh: () -> Unit,
+    onOpenOptionsMenu: () -> Unit,
+    onSearchBarTap: () -> Unit,
 ) {
     val hasQuery = committedText.isNotEmpty() || pendingChar != null
     val pendingBg = MaterialTheme.colorScheme.secondaryContainer
     val pendingFg = MaterialTheme.colorScheme.secondary
+    var tapPulseTick by remember { mutableIntStateOf(0) }
+    var isHintPulsing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tapPulseTick) {
+        if (tapPulseTick > 0) {
+            isHintPulsing = true
+            delay(1300L)
+            isHintPulsing = false
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -529,74 +858,95 @@ private fun ContactsSearchBar(
             .heightIn(min = 42.dp)
             .testTag("contacts_filter_bar"),
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = if (isHintPulsing && !hasQuery) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(
-            width = if (hasQuery) 1.5.dp else 1.dp,
-            color = if (pendingChar != null) {
-                MaterialTheme.colorScheme.secondary
-            } else if (hasQuery) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
+            width = if (hasQuery || isHintPulsing) 1.5.dp else 1.dp,
+            color = when {
+                pendingChar != null || isHintPulsing -> MaterialTheme.colorScheme.secondary
+                hasQuery -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
             },
         ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                .padding(start = 4.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                tint = if (hasQuery) {
-                    MaterialTheme.colorScheme.secondary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(18.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        tapPulseTick += 1
+                        onSearchBarTap()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .testTag("contacts_search_touch_area"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (hasQuery) Icons.Filled.Search else Icons.Filled.Dialpad,
+                    contentDescription = null,
+                    tint = if (hasQuery || isHintPulsing) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
 
-            if (hasQuery) {
-                val annotated = buildAnnotatedString {
-                    append(committedText)
-                    if (pendingChar != null) {
-                        val displayPending = if (pendingChar == ' ') "␣" else pendingChar.toString()
-                        withStyle(
-                            SpanStyle(
-                                color = pendingFg,
-                                background = pendingBg,
-                                fontWeight = FontWeight.ExtraBold,
-                                textDecoration = TextDecoration.Underline,
-                            )
-                        ) {
-                            append(displayPending)
+                if (hasQuery) {
+                    val annotated = buildAnnotatedString {
+                        append(committedText)
+                        if (pendingChar != null) {
+                            val displayPending = if (pendingChar == ' ') "␣" else pendingChar.toString()
+                            withStyle(
+                                SpanStyle(
+                                    color = pendingFg,
+                                    background = pendingBg,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textDecoration = TextDecoration.Underline,
+                                )
+                            ) {
+                                append(displayPending)
+                            }
                         }
                     }
+                    Text(
+                        text = annotated,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("contacts_search_query_text"),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.contacts_search_placeholder),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isHintPulsing) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isHintPulsing) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Text(
-                    text = annotated,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("contacts_search_query_text"),
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.contacts_search_placeholder),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
             }
 
             if (totalCount > 0) {
@@ -623,18 +973,18 @@ private fun ContactsSearchBar(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-            } else if (hasPermission) {
+            } else {
                 IconButton(
-                    onClick = onRefresh,
+                    onClick = onOpenOptionsMenu,
                     modifier = Modifier
                         .size(38.dp)
-                        .testTag("refresh_contacts_button"),
+                        .testTag("contacts_options_menu_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.cd_refresh_contacts),
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.cd_contacts_options),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

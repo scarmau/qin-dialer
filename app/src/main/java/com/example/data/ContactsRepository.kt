@@ -9,6 +9,8 @@ import android.net.Uri
 import android.provider.CallLog
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
+import com.example.i18n.AppLanguage
+import com.example.i18n.AppLanguageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -84,6 +86,12 @@ sealed interface DeleteContactResult {
     data object Failed : DeleteContactResult
 }
 
+sealed interface DeleteContactsResult {
+    data class Deleted(val count: Int) : DeleteContactsResult
+    data object PermissionDenied : DeleteContactsResult
+    data object Failed : DeleteContactsResult
+}
+
 sealed interface DeleteRecentsResult {
     data class Deleted(val count: Int) : DeleteRecentsResult
     data object PermissionDenied : DeleteRecentsResult
@@ -112,6 +120,14 @@ class ContactsRepository(private val context: Context) {
         } catch (_: Exception) {
             // Ignore preference storage errors
         }
+    }
+
+    fun loadSelectedLanguage(): AppLanguage {
+        return AppLanguageManager.loadSelectedLanguage(context)
+    }
+
+    fun saveSelectedLanguage(language: AppLanguage) {
+        AppLanguageManager.saveSelectedLanguage(context, language)
     }
 
     suspend fun loadContacts(): List<Contact> = withContext(Dispatchers.IO) {
@@ -663,6 +679,42 @@ class ContactsRepository(private val context: Context) {
             DeleteContactResult.PermissionDenied
         } catch (_: Exception) {
             DeleteContactResult.Failed
+        }
+    }
+
+    /**
+     * Deletes one or more contacts by their ContactsContract.Contacts._ID values
+     * (propagates to Google Contacts sync).
+     */
+    suspend fun deleteContacts(contactIds: Set<Long>): DeleteContactsResult = withContext(Dispatchers.IO) {
+        if (!PhoneCallHelper.hasWriteContactsPermission(context)) {
+            return@withContext DeleteContactsResult.PermissionDenied
+        }
+        val validIds = contactIds.filter { it > 0L }
+        if (validIds.isEmpty()) {
+            return@withContext DeleteContactsResult.Failed
+        }
+        return@withContext try {
+            var deletedContactsCount = 0
+            for (contactId in validIds) {
+                val rows = context.contentResolver.delete(
+                    ContactsContract.RawContacts.CONTENT_URI,
+                    "${ContactsContract.RawContacts.CONTACT_ID} = ?",
+                    arrayOf(contactId.toString()),
+                )
+                if (rows > 0) {
+                    deletedContactsCount += 1
+                }
+            }
+            if (deletedContactsCount > 0) {
+                DeleteContactsResult.Deleted(deletedContactsCount)
+            } else {
+                DeleteContactsResult.Failed
+            }
+        } catch (_: SecurityException) {
+            DeleteContactsResult.PermissionDenied
+        } catch (_: Exception) {
+            DeleteContactsResult.Failed
         }
     }
 

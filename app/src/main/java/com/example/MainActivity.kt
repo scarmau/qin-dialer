@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -14,11 +15,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.ContactsRepository
 import com.example.data.PhoneCallHelper
+import com.example.i18n.AppLanguageManager
 import com.example.telecom.CallManager
 import com.example.ui.DialerEvent
 import com.example.ui.DialerTab
@@ -81,6 +91,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguageManager.wrapBaseContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -129,8 +143,19 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            QinDialerTheme(darkTheme = true) {
-                QinDialerApp(viewModel = viewModel)
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val selectedLanguage = uiState.selectedLanguage
+            val localizedContext = remember(selectedLanguage) {
+                AppLanguageManager.createLocalizedContext(this@MainActivity, selectedLanguage)
+            }
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration,
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                QinDialerTheme(darkTheme = true) {
+                    QinDialerApp(viewModel = viewModel)
+                }
             }
         }
         disableViewTreeFocusTraversal()
@@ -155,6 +180,9 @@ class MainActivity : ComponentActivity() {
                 state.contactEditDraft != null ||
                 state.newContactDraft != null ||
                 state.deleteContactConfirmation != null ||
+                state.contactsOptionsMenu != null ||
+                state.isContactsSelectionMode ||
+                state.isRecentsSelectionMode ||
                 state.isReorderingFavorite
             if (!hasWorkInProgress && state.activeTab != DialerTab.CONTACTS) {
                 viewModel.selectTab(DialerTab.CONTACTS)
@@ -254,7 +282,10 @@ class MainActivity : ComponentActivity() {
                             val opened = PhoneCallHelper.openSms(this@MainActivity, event.phoneNumber)
                             if (!opened) {
                                 expectingExternalReturn = false
-                                viewModel.showStatusBanner(getString(R.string.status_sms_unavailable))
+                                viewModel.showStatusBanner(
+                                    resId = R.string.status_sms_unavailable,
+                                    fallback = getString(R.string.status_sms_unavailable),
+                                )
                             }
                         }
                         is DialerEvent.PlayDtmf -> {
@@ -312,15 +343,24 @@ class MainActivity : ComponentActivity() {
             allowDialFallback = true,
         )
         if (started) {
-            val msg = if (directAllowed) {
-                getString(R.string.status_calling, displayLabel)
+            if (directAllowed) {
+                viewModel.showStatusBanner(
+                    resId = R.string.status_calling,
+                    displayLabel,
+                    fallback = getString(R.string.status_calling, displayLabel),
+                )
             } else {
-                getString(R.string.status_dialer_fallback)
+                viewModel.showStatusBanner(
+                    resId = R.string.status_dialer_fallback,
+                    fallback = getString(R.string.status_dialer_fallback),
+                )
             }
-            viewModel.showStatusBanner(msg)
         } else {
             expectingExternalReturn = false
-            viewModel.showStatusBanner(getString(R.string.status_no_number))
+            viewModel.showStatusBanner(
+                resId = R.string.status_no_number,
+                fallback = getString(R.string.status_no_number),
+            )
         }
     }
 

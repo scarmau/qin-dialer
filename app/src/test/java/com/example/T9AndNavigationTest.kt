@@ -7,12 +7,16 @@ import com.example.data.ContactSaveTarget
 import com.example.data.PhoneType
 import com.example.data.RecentCall
 import com.example.data.T9Matcher
+import com.example.i18n.AppLanguage
 import com.example.ui.ContactDialogAction
+import com.example.ui.ContactsOptionsAction
 import com.example.ui.DialerEvent
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.EditContactField
 import com.example.ui.NewContactField
+import com.example.ui.OptionsMenuPage
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -521,10 +525,14 @@ class T9AndNavigationTest {
         assertTrue(vm.uiState.value.selectedRecentIdsForDeletion.isEmpty())
         assertEquals(DialerTab.RECENTS, vm.uiState.value.activeTab)
 
-        // Physical long-press OK on row 1 enters selection mode with r2 selected, then delete removes only r2
+        // Physical long-press OK on row 1 enters selection mode with r2 selected WITHOUT flashing contact menu
         vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
         vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 1)
+        assertNull(vm.uiState.value.activeContactDialog)
+        assertTrue(vm.uiState.value.isRecentsSelectionMode)
         vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
         assertTrue(vm.uiState.value.isRecentsSelectionMode)
         assertEquals(setOf("r2"), vm.uiState.value.selectedRecentIdsForDeletion)
 
@@ -885,6 +893,283 @@ class T9AndNavigationTest {
         assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
         assertTrue(vm.uiState.value.isReorderingFavorite)
         assertEquals(1, vm.uiState.value.selectedContactIndex)
+    }
+
+    @Test
+    fun `app language resolves device locale when supported and falls back to english`() {
+        // European languages
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.US)))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.UK)))
+        assertEquals(AppLanguage.ITALIAN, AppLanguage.resolveSystemLanguage(listOf(Locale.ITALY)))
+        assertEquals(AppLanguage.ITALIAN, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("it-CH"))))
+        assertEquals(AppLanguage.SPANISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("es-ES"))))
+        assertEquals(AppLanguage.SPANISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("es-MX"))))
+        assertEquals(AppLanguage.FRENCH, AppLanguage.resolveSystemLanguage(listOf(Locale.FRANCE)))
+        assertEquals(AppLanguage.FRENCH, AppLanguage.resolveSystemLanguage(listOf(Locale.CANADA_FRENCH)))
+        assertEquals(AppLanguage.GERMAN, AppLanguage.resolveSystemLanguage(listOf(Locale.GERMANY)))
+        assertEquals(AppLanguage.GERMAN, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("de-AT"))))
+        assertEquals(AppLanguage.PORTUGUESE, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("pt-PT"))))
+        assertEquals(AppLanguage.PORTUGUESE, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("pt-BR"))))
+
+        // Asian languages
+        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.resolveSystemLanguage(listOf(Locale.SIMPLIFIED_CHINESE)))
+        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("zh-SG"))))
+        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("zh-Hans"))))
+        assertEquals(AppLanguage.JAPANESE, AppLanguage.resolveSystemLanguage(listOf(Locale.JAPAN)))
+        assertEquals(AppLanguage.KOREAN, AppLanguage.resolveSystemLanguage(listOf(Locale.KOREA)))
+
+        // Middle East languages (Arabic)
+        assertEquals(AppLanguage.ARABIC, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("ar"))))
+        assertEquals(AppLanguage.ARABIC, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("ar-SA"))))
+        assertEquals(AppLanguage.ARABIC, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("ar-EG"))))
+        assertEquals(AppLanguage.ARABIC, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("ar-AE"))))
+
+        // Traditional Chinese & unsupported locales fall back to English
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.TRADITIONAL_CHINESE)))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("zh-HK"))))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("zh-Hant"))))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("pl-PL"))))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("ru-RU"))))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.resolveSystemLanguage(emptyList()))
+
+        // Multi-locale preference order picks first supported language
+        assertEquals(
+            AppLanguage.ITALIAN,
+            AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("pl-PL"), Locale.ITALY, Locale.US)),
+        )
+        assertEquals(
+            AppLanguage.JAPANESE,
+            AppLanguage.resolveSystemLanguage(listOf(Locale.forLanguageTag("zh-TW"), Locale.JAPAN)),
+        )
+
+        // Ordered options have SYSTEM first, then Europe (6), Asia (3), Middle East (1)
+        assertEquals(
+            listOf(
+                AppLanguage.SYSTEM,
+                AppLanguage.ENGLISH,
+                AppLanguage.ITALIAN,
+                AppLanguage.SPANISH,
+                AppLanguage.FRENCH,
+                AppLanguage.GERMAN,
+                AppLanguage.PORTUGUESE,
+                AppLanguage.CHINESE_SIMPLIFIED,
+                AppLanguage.JAPANESE,
+                AppLanguage.KOREAN,
+                AppLanguage.ARABIC,
+            ),
+            AppLanguage.orderedOptions,
+        )
+
+        // Storage keys round-trip safely with SYSTEM as default
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromStorageKey(null))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromStorageKey("unknown"))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.fromStorageKey("en"))
+        assertEquals(AppLanguage.ITALIAN, AppLanguage.fromStorageKey("it"))
+        assertEquals(AppLanguage.SPANISH, AppLanguage.fromStorageKey("es"))
+        assertEquals(AppLanguage.FRENCH, AppLanguage.fromStorageKey("fr"))
+        assertEquals(AppLanguage.GERMAN, AppLanguage.fromStorageKey("de"))
+        assertEquals(AppLanguage.PORTUGUESE, AppLanguage.fromStorageKey("pt"))
+        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromStorageKey("zh-CN"))
+        assertEquals(AppLanguage.JAPANESE, AppLanguage.fromStorageKey("ja"))
+        assertEquals(AppLanguage.KOREAN, AppLanguage.fromStorageKey("ko"))
+        assertEquals(AppLanguage.ARABIC, AppLanguage.fromStorageKey("ar"))
+    }
+
+    @Test
+    fun `contacts options menu navigates refresh and language picker via dpad and back`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(hasContacts = true, hasCallLog = true, hasCall = true)
+        vm.setContactsInternal(sampleContacts)
+
+        // Default language is System
+        assertEquals(AppLanguage.SYSTEM, vm.uiState.value.selectedLanguage)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+
+        // Menu key on Contacts opens the options overlay on REFRESH
+        pressKey(vm, KeyEvent.KEYCODE_MENU)
+        assertEquals(OptionsMenuPage.MAIN, vm.uiState.value.contactsOptionsMenu?.page)
+        assertEquals(ContactsOptionsAction.REFRESH, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+
+        // D-Pad DOWN moves REFRESH -> SELECT -> LANGUAGE, OK opens LANGUAGE_PICKER
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(ContactsOptionsAction.SELECT, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(ContactsOptionsAction.LANGUAGE, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(OptionsMenuPage.LANGUAGE_PICKER, vm.uiState.value.contactsOptionsMenu?.page)
+        assertEquals(0, vm.uiState.value.contactsOptionsMenu?.focusedLanguageIndex) // SYSTEM
+
+        // Numeric keys (1, 2, 0) do NOT select a language or close the language picker
+        pressKey(vm, KeyEvent.KEYCODE_1)
+        pressKey(vm, KeyEvent.KEYCODE_2)
+        pressKey(vm, KeyEvent.KEYCODE_0)
+        assertEquals(OptionsMenuPage.LANGUAGE_PICKER, vm.uiState.value.contactsOptionsMenu?.page)
+        assertEquals(0, vm.uiState.value.contactsOptionsMenu?.focusedLanguageIndex)
+        assertEquals(AppLanguage.SYSTEM, vm.uiState.value.selectedLanguage)
+
+        // BACK from Language Picker returns to Main options menu (not closing completely)
+        pressKey(vm, KeyEvent.KEYCODE_BACK)
+        assertEquals(OptionsMenuPage.MAIN, vm.uiState.value.contactsOptionsMenu?.page)
+        assertEquals(ContactsOptionsAction.LANGUAGE, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+
+        // Open Language Picker again, D-Pad DOWN through Europe, Asia, to Middle East (ARABIC = index 10) and clamp
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        repeat(14) { pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN) }
+        assertEquals(10, vm.uiState.value.contactsOptionsMenu?.focusedLanguageIndex) // ARABIC
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+
+        assertEquals(AppLanguage.ARABIC, vm.uiState.value.selectedLanguage)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+
+        // Re-opening Language Picker pre-focuses currently active language (ARABIC = index 10)
+        vm.openContactsOptionsMenu()
+        vm.executeOptionsAction(ContactsOptionsAction.LANGUAGE)
+        assertEquals(10, vm.uiState.value.contactsOptionsMenu?.focusedLanguageIndex)
+
+        // D-Pad UP moves to KOREAN (index 9), OK selects KOREAN
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(9, vm.uiState.value.contactsOptionsMenu?.focusedLanguageIndex)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(AppLanguage.KOREAN, vm.uiState.value.selectedLanguage)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+
+        // Selecting Refresh from Main closes menu and displays refreshed banner
+        vm.openContactsOptionsMenu()
+        vm.executeOptionsAction(ContactsOptionsAction.REFRESH)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+        assertEquals("Contatti aggiornati", vm.uiState.value.statusBanner)
+    }
+
+    @Test
+    fun `contacts multi-select works from options menu and long-press and deletes selected contacts`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(
+            hasContacts = true,
+            hasWriteContacts = true,
+            hasCallLog = true,
+            hasWriteCallLog = true,
+            hasCall = true,
+        )
+        vm.setContactsInternal(sampleContacts)
+        vm.selectTab(DialerTab.CONTACTS)
+
+        // Open 3-dots options menu and press '2' (SELECT) -> enters Contacts selection mode with 0 selected
+        pressKey(vm, KeyEvent.KEYCODE_MENU)
+        assertEquals(OptionsMenuPage.MAIN, vm.uiState.value.contactsOptionsMenu?.page)
+        pressKey(vm, KeyEvent.KEYCODE_2)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+        assertTrue(vm.uiState.value.isContactsSelectionMode)
+        assertTrue(vm.uiState.value.selectedContactIdsForDeletion.isEmpty())
+
+        // OK toggles index 0 (Anna, id 1), D-Pad DOWN + OK toggles index 1 (Marco, id 2)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(setOf(1L), vm.uiState.value.selectedContactIdsForDeletion)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(setOf(1L, 2L), vm.uiState.value.selectedContactIdsForDeletion)
+
+        // Select all -> selects all 3; toggle again -> clears all
+        vm.toggleSelectAllContacts()
+        assertEquals(setOf(1L, 2L, 3L), vm.uiState.value.selectedContactIdsForDeletion)
+        vm.toggleSelectAllContacts()
+        assertTrue(vm.uiState.value.selectedContactIdsForDeletion.isEmpty())
+
+        // BACK exits selection mode while remaining on Contacts
+        pressKey(vm, KeyEvent.KEYCODE_BACK)
+        assertFalse(vm.uiState.value.isContactsSelectionMode)
+        assertEquals(DialerTab.CONTACTS, vm.uiState.value.activeTab)
+
+        // Long-press OK on row 1 (Marco, id 2) enters selection mode WITHOUT flashing contact menu
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 1)
+        assertNull(vm.uiState.value.activeContactDialog)
+        assertTrue(vm.uiState.value.isContactsSelectionMode)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
+        assertTrue(vm.uiState.value.isContactsSelectionMode)
+        assertEquals(setOf(2L), vm.uiState.value.selectedContactIdsForDeletion)
+
+        // Also select Niccolò (index 2, id 3) and delete via MENU key
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(setOf(2L, 3L), vm.uiState.value.selectedContactIdsForDeletion)
+
+        pressKey(vm, KeyEvent.KEYCODE_MENU)
+        assertFalse(vm.uiState.value.isContactsSelectionMode)
+        assertEquals(1, vm.uiState.value.allContacts.size)
+        assertEquals(1L, vm.uiState.value.allContacts.first().contactId)
+        assertEquals(0, vm.uiState.value.selectedContactIndex)
+    }
+
+    @Test
+    fun `recents options menu supports refresh select and language picker`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(
+            hasContacts = true,
+            hasWriteContacts = true,
+            hasCallLog = true,
+            hasWriteCallLog = true,
+            hasCall = true,
+        )
+        vm.setContactsInternal(sampleContacts)
+        vm.setRecentCallsInternal(sampleRecents)
+        vm.selectTab(DialerTab.RECENTS)
+
+        // MENU key on Recents opens the shared 3-dots options overlay
+        pressKey(vm, KeyEvent.KEYCODE_MENU)
+        assertEquals(OptionsMenuPage.MAIN, vm.uiState.value.contactsOptionsMenu?.page)
+        assertEquals(ContactsOptionsAction.REFRESH, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+
+        // Shortcut '1' refreshes Recents and shows Recents refresh banner
+        pressKey(vm, KeyEvent.KEYCODE_1)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+        assertEquals("Chiamate recenti aggiornate", vm.uiState.value.statusBanner)
+
+        // Open options menu again and pick SELECT (DPAD_DOWN + OK) -> enters Recents selection mode with 0 selected
+        vm.openContactsOptionsMenu()
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(ContactsOptionsAction.SELECT, vm.uiState.value.contactsOptionsMenu?.selectedAction)
+        pressKey(vm, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertNull(vm.uiState.value.contactsOptionsMenu)
+        assertTrue(vm.uiState.value.isRecentsSelectionMode)
+        assertTrue(vm.uiState.value.selectedRecentIdsForDeletion.isEmpty())
+
+        // Exit selection mode, re-open menu, shortcut '3' opens language picker
+        pressKey(vm, KeyEvent.KEYCODE_BACK)
+        assertFalse(vm.uiState.value.isRecentsSelectionMode)
+        vm.openContactsOptionsMenu()
+        pressKey(vm, KeyEvent.KEYCODE_3)
+        assertEquals(OptionsMenuPage.LANGUAGE_PICKER, vm.uiState.value.contactsOptionsMenu?.page)
+    }
+
+    @Test
+    fun `short center key press opens contact menu on key release without flashing on long press`() = runTest(testDispatcher) {
+        val vm = DialerViewModel(contactsRepository = null)
+        vm.syncPermissions(
+            hasContacts = true,
+            hasWriteContacts = true,
+            hasCallLog = true,
+            hasWriteCallLog = true,
+            hasCall = true,
+        )
+        vm.setContactsInternal(sampleContacts)
+        vm.setRecentCallsInternal(sampleRecents)
+
+        // Contacts: ACTION_DOWN does not open menu; ACTION_UP opens contact menu
+        vm.selectTab(DialerTab.CONTACTS)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0)
+        assertEquals("Anna Bianchi", vm.uiState.value.activeContactDialog?.displayName)
+        vm.dismissContactDialog()
+
+        // Recents: ACTION_DOWN does not open menu; ACTION_UP opens contact menu
+        vm.selectTab(DialerTab.RECENTS)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0)
+        assertNull(vm.uiState.value.activeContactDialog)
+        vm.handleHardwareKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0)
+        assertEquals("Marco Rossi", vm.uiState.value.activeContactDialog?.displayName)
     }
 
     private fun pressKey(vm: DialerViewModel, keyCode: Int) {

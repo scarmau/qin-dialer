@@ -1,0 +1,200 @@
+<resources>
+    <string name="app_name">Qin Dialer</string>
+    <string name="launcher_name">電話</string>
+
+    <!-- Bottom Tabs -->
+    <string name="tab_phone">電話</string>
+    <string name="tab_contacts">連絡先</string>
+    <string name="tab_recents">履歴</string>
+
+    <!-- Keypad / Phone Screen -->
+    <string name="keypad_placeholder">番号または T9 を入力</string>
+    <string name="keypad_call_button">発信</string>
+    <string name="keypad_t9_matches_header">T9 (%1$d)</string>
+
+    <!-- Contacts Screen -->
+    <string name="contacts_search_placeholder">キー入力で検索 (2-9)…</string>
+    <string name="contacts_search_keypad_hint">物理キー 2-9 で連絡先を検索できます</string>
+    <string name="contacts_count_format">%1$d/%2$d</string>
+    <string name="contacts_empty_title">連絡先がありません</string>
+    <string name="contacts_empty_subtitle">連絡先が空か、番号が登録されていません。</string>
+    <string name="contacts_no_match_title">「%1$s」の結果なし</string>
+    <string name="contacts_no_match_subtitle">削除キーで検索内容を変更できます。</string>
+    <string name="contacts_reload">更新</string>
+    <string name="contacts_clear_filter">クリア</string>
+    <string name="contacts_permission_title">連絡先へのアクセス</string>
+    <string name="contacts_permission_rationale">連絡先の権限を許可すると、方向キーで一覧を見て緑の発信キーで電話できます。</string>
+    <string name="contacts_permission_grant">権限を許可</string>
+    <string name="contacts_section_favorites">お気に入り</string>
+    <string name="contacts_section_all">すべての連絡先</string>
+    <string name="cd_favorite_contact">お気に入りの連絡先</string>
+    <string name="contacts_reorder_title">お気に入り移動</string>
+    <string name="contacts_reorder_hint">▲▼ 移動 · OK 保存</string>
+    <string name="contacts_reorder_done">完了</string>
+    <string name="contacts_reorder_position_format">%1$d/%2$d</string>
+    <string name="status_favorites_order_saved">お気に入りの並び順を保存しました</string>
+    <string name="status_favorites_need_two">並び替えにはお気に入りが2件以上必要です</string>
+    <string name="cd_reorder_move_up">お気に入りを上へ</string>
+    <string name="cd_reorder_move_down">お気に入りを下へ</string>
+    <string name="cd_reorder_confirm">並び順を保存</string>
+    <string name="cd_reorder_cancel">並び替えをキャンセル</string>
+    <string name="contacts_selection_count_one">1件選択中</string>
+    <string name="contacts_selection_count_many">%1$d件選択中</string>
+    <string name="contacts_select_all">すべて</string>
+    <string name="contacts_deselect_all">解除</string>
+    <string name="cd_select_contact_item">連絡先を選択</string>
+    <string name="status_contacts_deleted_one">連絡先を1件削除しました</string>
+    <string name="status_contacts_deleted_many">連絡先を%1$d件削除しました</string>
+    <string name="status_contacts_delete_error">連絡先を削除できませんでした</string>
+    <string name="status_contacts_select_one">連絡先を1件以上選択してください</string>
+
+    <!-- Contacts Options & Language Picker -->
+    <string name="options_menu_title">オプション</string>
+    <string name="options_action_refresh">連絡先を更新</string>
+    <string name="options_action_refresh_recents">履歴を更新</string>
+    <string name="options_action_select_contacts">連絡先を選択</string>
+    <string name="options_action_select_recents">履歴を選択</string>
+    <string name="options_action_language">言語</string>
+    <string name="language_picker_title">言語</string>
+    <string name="language_system_default">端末の言語</string>
+    <string name="language_system_subtitle">自動 · %1$s</string>
+    <string name="language_group_europe">ヨーロッパ</string>
+    <string name="language_group_asia">アジア</string>
+    <string name="language_group_middle_east">中東</string>
+    <string name="language_name_english">英語</string>
+    <string name="language_name_italian">イタリア語</string>
+    <string name="language_name_spanish">スペイン語</string>
+    <string name="language_name_french">フランス語</string>
+    <string name="language_name_german">ドイツ語</string>
+    <string name="language_name_portuguese">ポルトガル語</string>
+    <string name="language_name_chinese_simplified">中国語（簡体字）</string>
+    <string name="language_name_japanese">日本語</string>
+    <string name="language_name_korean">韓国語</string>
+    <string name="language_name_arabic">アラビア語</string>
+    <string name="status_contacts_refreshed">連絡先を更新しました</string>
+    <string name="status_recents_refreshed">通話履歴を更新しました</string>
+    <string name="status_language_changed">言語: %1$s</string>
+    <string name="cd_contacts_options">連絡先オプション</string>
+    <string name="cd_recents_options">履歴オプション</string>
+    <string name="cd_back_to_options">オプションに戻る</string>
+    <string name="cd_language_selected">選択中の言語</string>
+
+    <!-- Recents Screen -->
+    <string name="recents_header">通話履歴</string>
+    <string name="recents_empty_title">履歴がありません</string>
+    <string name="recents_empty_subtitle">通話履歴は空です。</string>
+    <string name="recents_permission_title">通話履歴</string>
+    <string name="recents_permission_rationale">通話履歴の権限を許可すると、最近の通話を見て緑キーで折り返し発信できます。</string>
+    <string name="recents_type_incoming">着信</string>
+    <string name="recents_type_outgoing">発信</string>
+    <string name="recents_type_missed">不在着信</string>
+    <string name="recents_type_rejected">拒否</string>
+    <string name="recents_today">今日</string>
+    <string name="recents_yesterday">昨日</string>
+    <string name="recents_unknown_number">非通知・不明</string>
+    <string name="recents_selection_count_one">1件選択中</string>
+    <string name="recents_selection_count_many">%1$d件選択中</string>
+    <string name="recents_select_all">すべて</string>
+    <string name="recents_deselect_all">解除</string>
+    <string name="recents_delete_selected">削除 (%1$d)</string>
+    <string name="recents_delete_button">削除</string>
+    <string name="recents_cancel_selection">キャンセル</string>
+    <string name="cd_exit_selection">選択を終了</string>
+    <string name="cd_select_recent_item">履歴を選択</string>
+    <string name="status_recents_deleted_one">履歴を1件削除しました</string>
+    <string name="status_recents_deleted_many">履歴を%1$d件削除しました</string>
+    <string name="status_recents_delete_error">通話履歴を削除できませんでした</string>
+    <string name="status_recents_select_one">履歴を1件以上選択してください</string>
+
+    <!-- Contact Action Overlay -->
+    <string name="dialog_action_call">発信</string>
+    <string name="dialog_action_edit">編集</string>
+    <string name="dialog_action_reorder_favorite">お気に入り並び替え</string>
+    <string name="dialog_action_save_contact">連絡先を保存</string>
+    <string name="dialog_action_sms">SMS送信</string>
+    <string name="dialog_action_delete">連絡先を削除</string>
+    <string name="dialog_action_close">閉じる</string>
+
+    <!-- Edit Contact Form -->
+    <string name="edit_contact_title">連絡先を編集</string>
+    <string name="edit_contact_first_name_label">名</string>
+    <string name="edit_contact_last_name_label">姓</string>
+    <string name="edit_contact_phone_label">番号</string>
+    <string name="edit_contact_first_name_placeholder">名を入力…</string>
+    <string name="edit_contact_last_name_placeholder">姓を入力…</string>
+    <string name="edit_contact_phone_placeholder">番号を入力…</string>
+    <string name="edit_contact_save">保存</string>
+    <string name="edit_contact_cancel">キャンセル</string>
+    <string name="edit_contact_favorite_label">お気に入り</string>
+    <string name="edit_contact_favorite_on">はい</string>
+    <string name="edit_contact_favorite_off">いいえ</string>
+    <string name="cd_toggle_favorite">お気に入りを切替</string>
+    <string name="status_contact_saved">連絡先を保存しました</string>
+    <string name="status_contact_updated">連絡先を更新しました</string>
+    <string name="status_contact_update_error">連絡先を更新できませんでした</string>
+    <string name="status_enter_contact_number">電話番号を入力してください</string>
+
+    <!-- Delete Contact Confirmation (5s auto-close) -->
+    <string name="delete_contact_title">この連絡先を削除しますか？</string>
+    <string name="delete_contact_subtitle">この連絡先は電話帳から削除されます。</string>
+    <string name="delete_contact_countdown">%1$d秒後に閉じます</string>
+    <string name="delete_contact_confirm">削除</string>
+    <string name="delete_contact_cancel">キャンセル</string>
+    <string name="status_contact_deleted">連絡先を削除しました</string>
+    <string name="status_contact_delete_error">連絡先を削除できませんでした</string>
+
+    <!-- New Contact -->
+    <string name="new_contact_button">新規連絡先</string>
+    <string name="new_contact_title">新規連絡先</string>
+    <string name="new_contact_name_placeholder">名前を入力 (2-9キー)…</string>
+    <string name="new_contact_account_google">Google · %1$s</string>
+    <string name="new_contact_account_google_default">Google アカウント</string>
+    <string name="contact_save_target_label">保存先</string>
+    <string name="contact_target_device">端末</string>
+    <string name="cd_change_save_account">保存先アカウントを変更</string>
+    <string name="new_contact_save">保存</string>
+    <string name="new_contact_cancel">キャンセル</string>
+    <string name="status_contact_saved_google">Google に保存しました (%1$s)</string>
+    <string name="status_contact_saved_account">%1$s に保存しました</string>
+    <string name="status_contact_saved_local">端末に連絡先を保存しました</string>
+    <string name="status_contact_save_error">連絡先を保存できませんでした</string>
+    <string name="status_enter_contact_name">連絡先の名前を入力してください</string>
+
+    <!-- Status & Errors -->
+    <string name="status_calling">%1$s に発信中…</string>
+    <string name="status_dialer_fallback">システム電話を起動中…</string>
+    <string name="status_no_number">番号を入力するか連絡先を選んでください</string>
+    <string name="status_no_number_or_contacts">番号を入力するか連絡先を開いてください</string>
+    <string name="status_sms_unavailable">SMSアプリが見つかりません</string>
+
+    <!-- Phone Types -->
+    <string name="phone_type_mobile">携帯</string>
+    <string name="phone_type_home">自宅</string>
+    <string name="phone_type_work">勤務先</string>
+    <string name="phone_type_other">その他</string>
+
+    <!-- In-Call Screen -->
+    <string name="incall_status_dialing">発信中…</string>
+    <string name="incall_status_ringing">着信中</string>
+    <string name="incall_status_holding">保留中</string>
+    <string name="incall_status_ended">通話終了</string>
+    <string name="incall_speaker">スピーカー</string>
+    <string name="incall_keypad">キーパッド</string>
+    <string name="incall_mute">消音</string>
+    <string name="incall_hangup">通話終了</string>
+    <string name="incall_answer">応答</string>
+    <string name="incall_reject">拒否</string>
+    <string name="banner_set_default_dialer">デフォルトの電話アプリに設定</string>
+    <string name="banner_return_to_call">通話中 · 戻る</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_call_action">発信</string>
+    <string name="cd_delete_digit">最後の数字を削除</string>
+    <string name="cd_clear_filter">検索フィルタをクリア</string>
+    <string name="cd_refresh_contacts">一覧を更新</string>
+    <string name="cd_contact_icon">連絡先アイコン</string>
+    <string name="cd_phone_tab">電話タブ</string>
+    <string name="cd_contacts_tab">連絡先タブ</string>
+    <string name="cd_recents_tab">履歴タブ</string>
+    <string name="cd_call_direction">通話方向</string>
+</resources>

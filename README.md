@@ -8,26 +8,39 @@ Designed with a high-contrast dark interface tailored for small screens and magn
 
 ## Key Features
 
-* **Opens Directly on Contacts with Favorites Pinned on Top**
+* **Opens Directly on Contacts with Reorderable Favorites**
   * Dedicated **Favorites** section pinned at the top of the list with a star indicator.
-  * Instant **Multi-Tap ABC** search using physical keys `2–9` (with an inline candidate picker strip and accent-insensitive name/surname matching).
+  * **Custom Favorite Ordering**: open any favorite contact's menu and choose **Reorder** to move it to any position in the Favorites list using D-Pad Up/Down or touch, with the custom order persisted across reloads.
+  * Instant **Multi-Tap ABC** search using physical keys `2–9` (with a clear keypad-input prompt, touch feedback, inline candidate picker strip, and accent-insensitive name/surname matching).
+  * **Multi-Selection & Batch Delete**: select multiple contacts (individually or **All / None**) via the 3-dots options menu or by long-pressing a contact (touch or physical OK key).
   * Unicode and emoji-safe contact initials.
 * **Recent Calls Log**
   * On-demand Multi-Tap search: the search bar appears automatically only when you start typing.
-  * Multi-selection mode via long press (touch or OK key) with batch call-log deletion.
+  * Matching **3-Dots Options Menu** in the header (Refresh, Select, Language).
+  * **Multi-Selection & Batch Delete**: enter via the options menu or long press (touch or physical OK key) to delete multiple call-log entries at once.
+* **Options Menu & Multi-Language Support (10 Languages)**
+  * Shared **3-dots (`⋮`) Options Menu** available in both **Contacts** and **Recents** (also accessible via the physical **Menu / Soft Left** key) for **Refresh**, **Select**, and **Language**.
+  * Defaults automatically to the device language when supported, falling back to **English**.
+  * Language picker organized with **System default** on top, followed by regional groups:
+    * **Europe:** English, Italiano, Español, Français, Deutsch, Português
+    * **Asia:** 简体中文 (Chinese Simplified), 日本語 (Japanese), 한국어 (Korean)
+    * **Middle East:** العربية (Arabic)
+  * Navigated cleanly with D-Pad Up/Down + OK or touch.
 * **Phone Keypad & T9 Search**
   * Live T9 dialing and contact matching across names and numbers.
   * Long-press `0` to insert the international `+` prefix.
   * Quick creation of new contacts directly from an unsaved dialed number.
-* **Full Contact Management (Google & Device)**
-  * Create, edit (First Name, Last Name, Phone Number, and **Favorite** toggle), and delete contacts with a timed confirmation dialog.
-  * Saves new contacts to the device's primary Google account by default.
+* **Full Contact Management (Google, SIM & Device)**
+  * Create, edit (First Name, Last Name, Phone Number, Storage Destination, and **Favorite** toggle), and delete contacts.
+  * Saves new contacts to the device's primary Google account by default, with easy switching between Google, SIM, and Device storage.
+  * Timed 5-second delete confirmation dialog with **Cancel** safely pre-selected by default.
 * **Default Phone App (`InCallService`)**
   * Dedicated incoming and active call screen (Answer, Reject, Hang Up, Speaker, Mute, and live DTMF keypad).
   * Handles system intents (`ACTION_DIAL`, `ACTION_CALL_BUTTON`, `tel:`) so pressing numeric keys or the physical green call button from Home opens directly into the right view.
 * **Hybrid D-Pad + Touch Ergonomics**
-  * First item always pre-selected in lists and action menus for immediate D-Pad navigation.
+  * First item always pre-selected in lists and action menus for immediate D-Pad navigation, with smooth paced repeat scrolling when holding Up/Down.
   * Smooth mid-screen centered scrolling when navigating lists with arrow keys.
+  * Short-press **OK** opens the contact menu cleanly on key release, so holding **OK** enters multi-selection without flashing the contact menu first.
   * Single touch selects an item; second touch opens the contact action menu.
 
 ---
@@ -37,13 +50,14 @@ Designed with a high-contrast dark interface tailored for small screens and magn
 | Physical Key | Action |
 | :--- | :--- |
 | **D-Pad Left / Right** | Switch tabs (**Phone** · **Contacts** · **Recents**) or move focus between buttons |
-| **D-Pad Up / Down** | Navigate lists, form fields, or contact menu actions |
-| **OK / Center Key** | Open contact menu, confirm action, or toggle **Favorite** |
-| **OK Key (Long Press)** | In *Recents*, enter multi-select mode to delete call log entries |
+| **D-Pad Up / Down** | Navigate lists, form fields, language picker, or menu actions; move favorite up/down while reordering |
+| **OK / Center Key (Short Press)** | Open contact menu (on key release in *Contacts*/*Recents*), confirm action, or toggle checkbox/Favorite |
+| **OK / Center Key (Long Press)** | In *Contacts* and *Recents*, enter multi-select mode directly without opening the contact menu |
+| **Menu / Soft Left Key** | Open 3-dots options menu (*Contacts*/*Recents*), delete selected items in multi-select mode, save forms, or confirm reorder |
 | **Green Call Key** | Call highlighted contact/number, answer incoming call, or save in contact forms |
-| **Red End Call Key** | End/reject active call, dismiss menus, or clear active search |
-| **Back / Delete Key** | Delete last character in text/search fields (long press: clear field) or navigate back |
-| **Keys `0–9`** | Dial/T9 search in *Phone*, Multi-Tap ABC entry in *Contacts*, *Recents*, and forms |
+| **Red End Call Key** | End/reject active call, dismiss menus, cancel selection/reorder, or clear active search |
+| **Back / Delete Key** | Delete last character in text/search fields (long press: clear field), exit selection/reorder, or navigate back |
+| **Keys `0–9`** | Dial/T9 search in *Phone*, Multi-Tap ABC entry in *Contacts*, *Recents*, and forms, or quick menu shortcuts |
 | **`0` (Long Press)** | Insert `+` while dialing or editing a phone number |
 | **`#`** | Immediately confirm the current Multi-Tap letter |
 
@@ -54,7 +68,7 @@ Designed with a high-contrast dark interface tailored for small screens and magn
 * **Language:** Kotlin
 * **UI:** Jetpack Compose + Material Design 3
 * **Architecture:** MVVM (`ViewModel`, `StateFlow`, `SharedFlow`, Kotlin Coroutines)
-* **Android APIs:** `ContactsContract`, `CallLog`, `TelecomManager` & `InCallService`
+* **Android APIs:** `ContactsContract`, `CallLog`, `TelecomManager` & `InCallService`, `AppCompatDelegate` per-app locales
 * **Compatibility:** Android 7.0+ (`minSdk 24`, `targetSdk 36`)
 
 ---
@@ -73,6 +87,6 @@ Designed with a high-contrast dark interface tailored for small screens and magn
 # Build debug APK
 ./gradlew :app:assembleDebug
 
-# Run JVM unit tests (T9 search, Multi-Tap input, D-Pad navigation, favorites)
+# Run JVM unit tests (T9 search, Multi-Tap input, D-Pad navigation, favorites, multi-select, languages)
 ./gradlew :app:testDebugUnitTest --tests "com.example.T9AndNavigationTest"
 ```

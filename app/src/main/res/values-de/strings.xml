@@ -1,0 +1,200 @@
+<resources>
+    <string name="app_name">Qin Dialer</string>
+    <string name="launcher_name">TELEFON</string>
+
+    <!-- Bottom Tabs -->
+    <string name="tab_phone">TELEFON</string>
+    <string name="tab_contacts">KONTAKTE</string>
+    <string name="tab_recents">VERLAUF</string>
+
+    <!-- Keypad / Phone Screen -->
+    <string name="keypad_placeholder">Nummer oder T9 eingeben</string>
+    <string name="keypad_call_button">ANRUFEN</string>
+    <string name="keypad_t9_matches_header">T9 (%1$d)</string>
+
+    <!-- Contacts Screen -->
+    <string name="contacts_search_placeholder">Über Tasten suchen (2-9)…</string>
+    <string name="contacts_search_keypad_hint">Nutze die Tasten 2-9 zum Suchen</string>
+    <string name="contacts_count_format">%1$d/%2$d</string>
+    <string name="contacts_empty_title">Keine Kontakte</string>
+    <string name="contacts_empty_subtitle">Das Telefonbuch ist leer oder hat keine Nummern.</string>
+    <string name="contacts_no_match_title">Keine Treffer für "%1$s"</string>
+    <string name="contacts_no_match_subtitle">Drücke Löschen, um die Suche zu ändern.</string>
+    <string name="contacts_reload">Aktualisieren</string>
+    <string name="contacts_clear_filter">Leeren</string>
+    <string name="contacts_permission_title">Kontakte-Zugriff</string>
+    <string name="contacts_permission_rationale">Erteile die Kontakte-Berechtigung, um mit den Pfeiltasten zu blättern und mit der grünen Taste anzurufen.</string>
+    <string name="contacts_permission_grant">Berechtigen</string>
+    <string name="contacts_section_favorites">Favoriten</string>
+    <string name="contacts_section_all">Alle Kontakte</string>
+    <string name="cd_favorite_contact">Favoritenkontakt</string>
+    <string name="contacts_reorder_title">Favorit bewegen</string>
+    <string name="contacts_reorder_hint">▲▼ bewegen · OK sichern</string>
+    <string name="contacts_reorder_done">Fertig</string>
+    <string name="contacts_reorder_position_format">%1$d/%2$d</string>
+    <string name="status_favorites_order_saved">Favoriten-Reihenfolge gespeichert</string>
+    <string name="status_favorites_need_two">Mindestens 2 Favoriten zum Sortieren nötig</string>
+    <string name="cd_reorder_move_up">Favorit nach oben</string>
+    <string name="cd_reorder_move_down">Favorit nach unten</string>
+    <string name="cd_reorder_confirm">Favoriten-Reihenfolge speichern</string>
+    <string name="cd_reorder_cancel">Sortieren abbrechen</string>
+    <string name="contacts_selection_count_one">1 ausgewählt</string>
+    <string name="contacts_selection_count_many">%1$d ausgewählt</string>
+    <string name="contacts_select_all">Alle</string>
+    <string name="contacts_deselect_all">Keine</string>
+    <string name="cd_select_contact_item">Kontakt auswählen</string>
+    <string name="status_contacts_deleted_one">1 Kontakt gelöscht</string>
+    <string name="status_contacts_deleted_many">%1$d Kontakte gelöscht</string>
+    <string name="status_contacts_delete_error">Kontakte konnten nicht gelöscht werden</string>
+    <string name="status_contacts_select_one">Wähle mindestens einen Kontakt</string>
+
+    <!-- Contacts Options & Language Picker -->
+    <string name="options_menu_title">Optionen</string>
+    <string name="options_action_refresh">Kontakte aktualisieren</string>
+    <string name="options_action_refresh_recents">Verlauf aktualisieren</string>
+    <string name="options_action_select_contacts">Kontakte auswählen</string>
+    <string name="options_action_select_recents">Anrufe auswählen</string>
+    <string name="options_action_language">Sprache</string>
+    <string name="language_picker_title">Sprache</string>
+    <string name="language_system_default">Gerätesprache</string>
+    <string name="language_system_subtitle">Auto · %1$s</string>
+    <string name="language_group_europe">Europa</string>
+    <string name="language_group_asia">Asien</string>
+    <string name="language_group_middle_east">Naher Osten</string>
+    <string name="language_name_english">Englisch</string>
+    <string name="language_name_italian">Italienisch</string>
+    <string name="language_name_spanish">Spanisch</string>
+    <string name="language_name_french">Französisch</string>
+    <string name="language_name_german">Deutsch</string>
+    <string name="language_name_portuguese">Portugiesisch</string>
+    <string name="language_name_chinese_simplified">Chinesisch (Vereinfacht)</string>
+    <string name="language_name_japanese">Japanisch</string>
+    <string name="language_name_korean">Koreanisch</string>
+    <string name="language_name_arabic">Arabisch</string>
+    <string name="status_contacts_refreshed">Kontakte aktualisiert</string>
+    <string name="status_recents_refreshed">Anrufliste aktualisiert</string>
+    <string name="status_language_changed">Sprache: %1$s</string>
+    <string name="cd_contacts_options">Kontakte-Optionen</string>
+    <string name="cd_recents_options">Verlauf-Optionen</string>
+    <string name="cd_back_to_options">Zurück zu Optionen</string>
+    <string name="cd_language_selected">Ausgewählte Sprache</string>
+
+    <!-- Recents Screen -->
+    <string name="recents_header">Letzte Anrufe</string>
+    <string name="recents_empty_title">Keine Anrufe</string>
+    <string name="recents_empty_subtitle">Die Anrufliste ist leer.</string>
+    <string name="recents_permission_title">Anrufliste</string>
+    <string name="recents_permission_rationale">Erteile die Anruflisten-Berechtigung, um letzte Anrufe zu sehen und mit der grünen Taste zurückzurufen.</string>
+    <string name="recents_type_incoming">Eingehender Anruf</string>
+    <string name="recents_type_outgoing">Ausgehender Anruf</string>
+    <string name="recents_type_missed">Verpasster Anruf</string>
+    <string name="recents_type_rejected">Abgelehnter Anruf</string>
+    <string name="recents_today">Heute</string>
+    <string name="recents_yesterday">Gestern</string>
+    <string name="recents_unknown_number">Unbekannte Nummer</string>
+    <string name="recents_selection_count_one">1 ausgewählt</string>
+    <string name="recents_selection_count_many">%1$d ausgewählt</string>
+    <string name="recents_select_all">Alle</string>
+    <string name="recents_deselect_all">Keine</string>
+    <string name="recents_delete_selected">Löschen (%1$d)</string>
+    <string name="recents_delete_button">Löschen</string>
+    <string name="recents_cancel_selection">Abbrechen</string>
+    <string name="cd_exit_selection">Auswahl beenden</string>
+    <string name="cd_select_recent_item">Anruf auswählen</string>
+    <string name="status_recents_deleted_one">1 Anruf gelöscht</string>
+    <string name="status_recents_deleted_many">%1$d Anrufe gelöscht</string>
+    <string name="status_recents_delete_error">Anrufe konnten nicht gelöscht werden</string>
+    <string name="status_recents_select_one">Wähle mindestens einen Anruf</string>
+
+    <!-- Contact Action Overlay -->
+    <string name="dialog_action_call">Anrufen</string>
+    <string name="dialog_action_edit">Bearbeiten</string>
+    <string name="dialog_action_reorder_favorite">Favorit sortieren</string>
+    <string name="dialog_action_save_contact">Kontakt speichern</string>
+    <string name="dialog_action_sms">SMS senden</string>
+    <string name="dialog_action_delete">Kontakt löschen</string>
+    <string name="dialog_action_close">Schließen</string>
+
+    <!-- Edit Contact Form -->
+    <string name="edit_contact_title">Kontakt bearbeiten</string>
+    <string name="edit_contact_first_name_label">Vorname</string>
+    <string name="edit_contact_last_name_label">Nachname</string>
+    <string name="edit_contact_phone_label">Nummer</string>
+    <string name="edit_contact_first_name_placeholder">Vorname eingeben…</string>
+    <string name="edit_contact_last_name_placeholder">Nachname eingeben…</string>
+    <string name="edit_contact_phone_placeholder">Nummer eingeben…</string>
+    <string name="edit_contact_save">Speichern</string>
+    <string name="edit_contact_cancel">Abbrechen</string>
+    <string name="edit_contact_favorite_label">Favorit</string>
+    <string name="edit_contact_favorite_on">Ja</string>
+    <string name="edit_contact_favorite_off">Nein</string>
+    <string name="cd_toggle_favorite">Favorit umschalten</string>
+    <string name="status_contact_saved">Kontakt gespeichert</string>
+    <string name="status_contact_updated">Kontakt aktualisiert</string>
+    <string name="status_contact_update_error">Kontakt konnte nicht bearbeitet werden</string>
+    <string name="status_enter_contact_number">Telefonnummer eingeben</string>
+
+    <!-- Delete Contact Confirmation (5s auto-close) -->
+    <string name="delete_contact_title">Diesen Kontakt löschen?</string>
+    <string name="delete_contact_subtitle">Der Kontakt wird aus dem Telefonbuch entfernt.</string>
+    <string name="delete_contact_countdown">Schließt in %1$ds</string>
+    <string name="delete_contact_confirm">Löschen</string>
+    <string name="delete_contact_cancel">Abbrechen</string>
+    <string name="status_contact_deleted">Kontakt gelöscht</string>
+    <string name="status_contact_delete_error">Kontakt konnte nicht gelöscht werden</string>
+
+    <!-- New Contact -->
+    <string name="new_contact_button">Neuer Kontakt</string>
+    <string name="new_contact_title">Neuer Kontakt</string>
+    <string name="new_contact_name_placeholder">Name eingeben (Tasten 2-9)…</string>
+    <string name="new_contact_account_google">Google · %1$s</string>
+    <string name="new_contact_account_google_default">Google-Konto</string>
+    <string name="contact_save_target_label">Speichern in</string>
+    <string name="contact_target_device">Gerät</string>
+    <string name="cd_change_save_account">Speicherkonto ändern</string>
+    <string name="new_contact_save">Speichern</string>
+    <string name="new_contact_cancel">Abbrechen</string>
+    <string name="status_contact_saved_google">In Google gespeichert (%1$s)</string>
+    <string name="status_contact_saved_account">Gespeichert in %1$s</string>
+    <string name="status_contact_saved_local">Kontakt auf Gerät gespeichert</string>
+    <string name="status_contact_save_error">Kontakt konnte nicht gespeichert werden</string>
+    <string name="status_enter_contact_name">Kontaktnamen eingeben</string>
+
+    <!-- Status & Errors -->
+    <string name="status_calling">Rufe %1$s an…</string>
+    <string name="status_dialer_fallback">System-Telefon wird geöffnet…</string>
+    <string name="status_no_number">Nummer eingeben oder Kontakt wählen</string>
+    <string name="status_no_number_or_contacts">Nummer eingeben oder zu Kontakten</string>
+    <string name="status_sms_unavailable">Keine SMS-App gefunden</string>
+
+    <!-- Phone Types -->
+    <string name="phone_type_mobile">Mobil</string>
+    <string name="phone_type_home">Privat</string>
+    <string name="phone_type_work">Arbeit</string>
+    <string name="phone_type_other">Andere</string>
+
+    <!-- In-Call Screen -->
+    <string name="incall_status_dialing">Wird angerufen…</string>
+    <string name="incall_status_ringing">Eingehender Anruf</string>
+    <string name="incall_status_holding">Gehalten</string>
+    <string name="incall_status_ended">Anruf beendet</string>
+    <string name="incall_speaker">Lautspr.</string>
+    <string name="incall_keypad">Tastatur</string>
+    <string name="incall_mute">Stumm</string>
+    <string name="incall_hangup">Auflegen</string>
+    <string name="incall_answer">Annehmen</string>
+    <string name="incall_reject">Ablehnen</string>
+    <string name="banner_set_default_dialer">Als Standard-Telefon-App festlegen</string>
+    <string name="banner_return_to_call">Aktiver Anruf · Zurück</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_call_action">Anruf starten</string>
+    <string name="cd_delete_digit">Letzte Ziffer löschen</string>
+    <string name="cd_clear_filter">Suchfilter löschen</string>
+    <string name="cd_refresh_contacts">Liste aktualisieren</string>
+    <string name="cd_contact_icon">Kontaktsymbol</string>
+    <string name="cd_phone_tab">Tab Telefon</string>
+    <string name="cd_contacts_tab">Tab Kontakte</string>
+    <string name="cd_recents_tab">Tab Verlauf</string>
+    <string name="cd_call_direction">Anrufrichtung</string>
+</resources>

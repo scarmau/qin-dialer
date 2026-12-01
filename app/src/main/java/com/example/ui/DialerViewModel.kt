@@ -1,13 +1,16 @@
 package com.example.ui
 
 import android.view.KeyEvent
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.Contact
 import com.example.data.ContactSaveTarget
 import com.example.data.ContactsRepository
 import com.example.data.DeleteContactResult
+import com.example.data.DeleteContactsResult
 import com.example.data.DeleteRecentsResult
 import com.example.data.PhoneCallHelper
 import com.example.data.PhoneType
@@ -16,6 +19,8 @@ import com.example.data.SaveContactResult
 import com.example.data.StructuredContactDetails
 import com.example.data.T9Matcher
 import com.example.data.UpdateContactResult
+import com.example.i18n.AppLanguage
+import com.example.i18n.AppLanguageManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,12 +47,14 @@ class DialerViewModel(
         SAVE_NEW_CONTACT,
         SAVE_EDITED_CONTACT,
         DELETE_CONTACT,
+        DELETE_CONTACTS_BATCH,
         DELETE_RECENT_CALLS,
     }
 
     private val consumedDownKeys = mutableSetOf<Int>()
     private var zeroLongPressConverted = false
     private var centerLongPressHandled = false
+    private var centerShortPressPending = false
     private var lastVerticalNavAtMs: Long = Long.MIN_VALUE
     private var bannerClearJob: Job? = null
     private var keyFlashJob: Job? = null
@@ -60,8 +67,14 @@ class DialerViewModel(
 
     init {
         val savedOrder = contactsRepository?.loadFavoriteOrder().orEmpty()
-        if (savedOrder.isNotEmpty()) {
-            _uiState.update { it.copy(favoriteOrder = savedOrder) }
+        val savedLanguage = contactsRepository?.loadSelectedLanguage() ?: AppLanguage.SYSTEM
+        if (savedOrder.isNotEmpty() || savedLanguage != AppLanguage.SYSTEM) {
+            _uiState.update {
+                it.copy(
+                    favoriteOrder = savedOrder,
+                    selectedLanguage = savedLanguage,
+                )
+            }
         }
     }
 
@@ -105,6 +118,10 @@ class DialerViewModel(
                 PendingWriteAction.DELETE_CONTACT -> if (hasWriteContacts) {
                     pendingWriteAction = null
                     confirmDeleteContact()
+                }
+                PendingWriteAction.DELETE_CONTACTS_BATCH -> if (hasWriteContacts) {
+                    pendingWriteAction = null
+                    deleteSelectedContacts()
                 }
                 PendingWriteAction.DELETE_RECENT_CALLS -> if (hasWriteCallLog) {
                     pendingWriteAction = null
@@ -226,11 +243,15 @@ class DialerViewModel(
             val safeKeypadIdx = state.selectedKeypadMatchIndex?.let { idx ->
                 if (keypadMatches.isEmpty()) null else idx.coerceIn(0, keypadMatches.lastIndex)
             }
+            val validContactIds = contacts.mapNotNullTo(HashSet()) { it.contactId.takeIf { id -> id > 0L } }
+            val prunedContactSelection = state.selectedContactIdsForDeletion.filterTo(HashSet()) { it in validContactIds }
             state.copy(
                 allContacts = contacts,
                 isLoadingContacts = false,
                 filteredContacts = filteredContacts,
                 selectedContactIndex = safeContactIdx,
+                selectedContactIdsForDeletion = prunedContactSelection,
+                isContactsSelectionMode = state.isContactsSelectionMode && contacts.isNotEmpty(),
                 reorderingFavoriteKey = activeReorderKey,
                 favoriteOrderBeforeReorder = if (activeReorderKey != null) state.favoriteOrderBeforeReorder else null,
                 keypadMatches = keypadMatches,
@@ -269,6 +290,9 @@ class DialerViewModel(
                 keypadMatches = matches,
                 selectedKeypadMatchIndex = null,
                 isNewContactButtonFocused = false,
+                isContactsSelectionMode = false,
+                selectedContactIdsForDeletion = emptySet(),
+                isDeletingContacts = false,
                 isRecentsSelectionMode = false,
                 selectedRecentIdsForDeletion = emptySet(),
                 isDeletingRecents = false,
@@ -282,18 +306,29 @@ class DialerViewModel(
         if (_uiState.value.isReorderingFavorite) {
             cancelReorderFavorite()
         }
-        if (pendingWriteAction == PendingWriteAction.DELETE_RECENT_CALLS) {
+        if (pendingWriteAction == PendingWriteAction.DELETE_RECENT_CALLS ||
+            pendingWriteAction == PendingWriteAction.DELETE_CONTACTS_BATCH
+        ) {
             pendingWriteAction = null
         }
         _uiState.update { state ->
-            if (state.activeTab == tab && state.activeContactDialog == null && !state.isRecentsSelectionMode) {
+            if (state.activeTab == tab &&
+                state.activeContactDialog == null &&
+                state.contactsOptionsMenu == null &&
+                !state.isContactsSelectionMode &&
+                !state.isRecentsSelectionMode
+            ) {
                 return@update state
             }
             state.copy(
                 activeTab = tab,
                 activeContactDialog = null,
+                contactsOptionsMenu = null,
                 selectedDialogAction = ContactDialogAction.EDIT,
                 isNewContactButtonFocused = false,
+                isContactsSelectionMode = false,
+                selectedContactIdsForDeletion = emptySet(),
+                isDeletingContacts = false,
                 isRecentsSelectionMode = false,
                 selectedRecentIdsForDeletion = emptySet(),
                 isDeletingRecents = false,
@@ -344,6 +379,141 @@ class DialerViewModel(
         }
     }
 
+    fun onContactsSearchBarTapped() {
+        showStatusBanner(
+            resId = R.string.contacts_search_keypad_hint,
+            fallback = "Usa i tasti fisici 2-9 per cercare",
+        )
+    }
+
+    // --- Contacts Options Menu & Multi-Language Selection ---
+
+    fun openContactsOptionsMenu() {
+        commitPendingMultiTap()
+        commitRecentPendingMultiTap()
+        val state = _uiState.value
+        if (state.isReorderingFavorite || state.isContactsSelectionMode || state.isRecentsSelectionMode) return
+        val activeLangIdx = AppLanguage.orderedOptions.indexOf(state.selectedLanguage).coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                activeContactDialog = null,
+                contactsOptionsMenu = ContactsOptionsMenuState(
+                    page = OptionsMenuPage.MAIN,
+                    selectedAction = ContactsOptionsAction.REFRESH,
+                    focusedLanguageIndex = activeLangIdx,
+                ),
+            )
+        }
+    }
+
+    fun dismissContactsOptionsMenu() {
+        _uiState.update { it.copy(contactsOptionsMenu = null) }
+    }
+
+    fun openLanguagePicker() {
+        val state = _uiState.value
+        val activeLangIdx = AppLanguage.orderedOptions.indexOf(state.selectedLanguage).coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                contactsOptionsMenu = ContactsOptionsMenuState(
+                    page = OptionsMenuPage.LANGUAGE_PICKER,
+                    selectedAction = ContactsOptionsAction.LANGUAGE,
+                    focusedLanguageIndex = activeLangIdx,
+                )
+            )
+        }
+    }
+
+    fun backFromLanguagePicker() {
+        _uiState.update { state ->
+            val menu = state.contactsOptionsMenu ?: return@update state
+            state.copy(
+                contactsOptionsMenu = menu.copy(
+                    page = OptionsMenuPage.MAIN,
+                    selectedAction = ContactsOptionsAction.LANGUAGE,
+                )
+            )
+        }
+    }
+
+    fun executeOptionsAction(action: ContactsOptionsAction) {
+        val state = _uiState.value
+        when (action) {
+            ContactsOptionsAction.REFRESH -> {
+                dismissContactsOptionsMenu()
+                if (state.activeTab == DialerTab.RECENTS) {
+                    if (state.hasCallLogPermission) {
+                        refreshRecentCalls()
+                        showStatusBanner(
+                            resId = R.string.status_recents_refreshed,
+                            fallback = "Chiamate recenti aggiornate",
+                        )
+                    } else {
+                        _events.tryEmit(DialerEvent.RequestAllPermissions)
+                    }
+                } else {
+                    if (state.hasContactsPermission) {
+                        refreshContacts()
+                        showStatusBanner(
+                            resId = R.string.status_contacts_refreshed,
+                            fallback = "Contatti aggiornati",
+                        )
+                    } else {
+                        _events.tryEmit(DialerEvent.RequestAllPermissions)
+                    }
+                }
+            }
+            ContactsOptionsAction.SELECT -> {
+                dismissContactsOptionsMenu()
+                if (state.activeTab == DialerTab.RECENTS) {
+                    if (state.filteredRecentCalls.isNotEmpty()) {
+                        enterRecentsSelectionModeFromMenu()
+                    } else {
+                        showStatusBanner(
+                            resId = R.string.recents_empty_title,
+                            fallback = "Nessuna chiamata",
+                        )
+                    }
+                } else {
+                    if (state.filteredContacts.isNotEmpty()) {
+                        enterContactsSelectionModeFromMenu()
+                    } else {
+                        showStatusBanner(
+                            resId = R.string.contacts_empty_title,
+                            fallback = "Nessun contatto",
+                        )
+                    }
+                }
+            }
+            ContactsOptionsAction.LANGUAGE -> {
+                openLanguagePicker()
+            }
+            ContactsOptionsAction.CLOSE -> {
+                dismissContactsOptionsMenu()
+            }
+        }
+    }
+
+    fun selectAppLanguage(language: AppLanguage) {
+        contactsRepository?.saveSelectedLanguage(language)
+        _uiState.update {
+            it.copy(
+                selectedLanguage = language,
+                contactsOptionsMenu = null,
+            )
+        }
+        val effectiveName = if (language == AppLanguage.SYSTEM) {
+            AppLanguageManager.resolveEffectiveLanguage(AppLanguage.SYSTEM).nativeName
+        } else {
+            language.nativeName
+        }
+        showStatusBanner(
+            resId = R.string.status_language_changed,
+            effectiveName,
+            fallback = "Lingua: $effectiveName",
+        )
+    }
+
     // --- Favorite Contacts Custom Reordering ---
 
     fun startReorderFavorite(contact: Contact) {
@@ -358,7 +528,10 @@ class DialerViewModel(
         ).filter { it.isStarred }
 
         if (sortedFavorites.size < 2) {
-            showStatusBanner("Servono almeno 2 preferiti per riordinare")
+            showStatusBanner(
+                resId = R.string.status_favorites_need_two,
+                fallback = "Servono almeno 2 preferiti per riordinare",
+            )
             return
         }
 
@@ -385,6 +558,9 @@ class DialerViewModel(
                 pendingMultiTapKey = null,
                 pendingMultiTapIndex = 0,
                 pendingMultiTapCandidates = emptyList(),
+                isContactsSelectionMode = false,
+                selectedContactIdsForDeletion = emptySet(),
+                isDeletingContacts = false,
                 isRecentsSelectionMode = false,
                 selectedRecentIdsForDeletion = emptySet(),
                 favoriteOrderBeforeReorder = s.favoriteOrder,
@@ -461,7 +637,10 @@ class DialerViewModel(
                 selectedContactIndex = finalIdx,
             )
         }
-        showStatusBanner("Ordine preferiti salvato")
+        showStatusBanner(
+            resId = R.string.status_favorites_order_saved,
+            fallback = "Ordine preferiti salvato",
+        )
     }
 
     fun cancelReorderFavorite() {
@@ -515,6 +694,170 @@ class DialerViewModel(
         }
     }
 
+    // --- Contacts Multi-Selection & Batch Deletion ---
+
+    fun enterContactsSelectionMode(index: Int) {
+        commitPendingMultiTap()
+        _uiState.update { state ->
+            if (state.isReorderingFavorite) return@update state
+            val match = state.filteredContacts.getOrNull(index) ?: return@update state
+            val clamped = index.coerceIn(0, state.filteredContacts.lastIndex)
+            val updatedSelection = if (match.contact.contactId > 0L) {
+                state.selectedContactIdsForDeletion + match.contact.contactId
+            } else {
+                state.selectedContactIdsForDeletion
+            }
+            state.copy(
+                activeContactDialog = null,
+                contactsOptionsMenu = null,
+                selectedContactIndex = clamped,
+                isContactsSelectionMode = true,
+                selectedContactIdsForDeletion = updatedSelection,
+                isDeletingContacts = false,
+            )
+        }
+    }
+
+    fun enterContactsSelectionModeFromMenu() {
+        commitPendingMultiTap()
+        _uiState.update { state ->
+            if (state.isReorderingFavorite || state.filteredContacts.isEmpty()) return@update state
+            state.copy(
+                activeContactDialog = null,
+                contactsOptionsMenu = null,
+                isContactsSelectionMode = true,
+                selectedContactIdsForDeletion = emptySet(),
+                isDeletingContacts = false,
+            )
+        }
+    }
+
+    fun toggleContactSelectionAt(index: Int) {
+        commitPendingMultiTap()
+        _uiState.update { state ->
+            if (!state.isContactsSelectionMode) return@update state
+            val match = state.filteredContacts.getOrNull(index) ?: return@update state
+            val clamped = index.coerceIn(0, state.filteredContacts.lastIndex)
+            val contactId = match.contact.contactId
+            val updated = if (contactId <= 0L) {
+                state.selectedContactIdsForDeletion
+            } else if (contactId in state.selectedContactIdsForDeletion) {
+                state.selectedContactIdsForDeletion - contactId
+            } else {
+                state.selectedContactIdsForDeletion + contactId
+            }
+            state.copy(
+                selectedContactIndex = clamped,
+                selectedContactIdsForDeletion = updated,
+            )
+        }
+    }
+
+    fun toggleSelectAllContacts() {
+        _uiState.update { state ->
+            if (!state.isContactsSelectionMode) return@update state
+            val visibleIds = state.filteredContacts.mapNotNullTo(HashSet()) {
+                it.contact.contactId.takeIf { id -> id > 0L }
+            }
+            if (visibleIds.isEmpty()) return@update state
+            val allSelected = visibleIds.all { it in state.selectedContactIdsForDeletion }
+            state.copy(
+                selectedContactIdsForDeletion = if (allSelected) emptySet() else visibleIds,
+            )
+        }
+    }
+
+    fun exitContactsSelectionMode() {
+        if (pendingWriteAction == PendingWriteAction.DELETE_CONTACTS_BATCH) {
+            pendingWriteAction = null
+        }
+        _uiState.update { state ->
+            if (!state.isContactsSelectionMode && state.selectedContactIdsForDeletion.isEmpty()) {
+                return@update state
+            }
+            state.copy(
+                isContactsSelectionMode = false,
+                selectedContactIdsForDeletion = emptySet(),
+                isDeletingContacts = false,
+            )
+        }
+    }
+
+    fun deleteSelectedContacts() {
+        val state = _uiState.value
+        if (!state.isContactsSelectionMode || state.isDeletingContacts) return
+
+        val idsToDelete = state.selectedContactIdsForDeletion
+        if (idsToDelete.isEmpty()) {
+            showStatusBanner(
+                resId = R.string.status_contacts_select_one,
+                fallback = "Seleziona almeno un contatto",
+            )
+            return
+        }
+
+        if (!state.hasWriteContactsPermission) {
+            pendingWriteAction = PendingWriteAction.DELETE_CONTACTS_BATCH
+            _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+            return
+        }
+
+        val repo = contactsRepository
+        if (repo == null) {
+            val remaining = state.allContacts.filterNot { it.contactId in idsToDelete }
+            val deletedCount = idsToDelete.count { id -> state.allContacts.any { it.contactId == id } }
+            exitContactsSelectionMode()
+            setContactsInternal(remaining)
+            if (deletedCount == 1) {
+                showStatusBanner(
+                    resId = R.string.status_contacts_deleted_one,
+                    fallback = "1 contatto eliminato",
+                )
+            } else {
+                showStatusBanner(
+                    resId = R.string.status_contacts_deleted_many,
+                    deletedCount,
+                    fallback = "$deletedCount contatti eliminati",
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingContacts = true) }
+            when (val result = repo.deleteContacts(idsToDelete)) {
+                is DeleteContactsResult.Deleted -> {
+                    exitContactsSelectionMode()
+                    refreshAllData()
+                    if (result.count == 1) {
+                        showStatusBanner(
+                            resId = R.string.status_contacts_deleted_one,
+                            fallback = "1 contatto eliminato",
+                        )
+                    } else {
+                        showStatusBanner(
+                            resId = R.string.status_contacts_deleted_many,
+                            result.count,
+                            fallback = "${result.count} contatti eliminati",
+                        )
+                    }
+                }
+                DeleteContactsResult.PermissionDenied -> {
+                    _uiState.update { it.copy(isDeletingContacts = false) }
+                    pendingWriteAction = PendingWriteAction.DELETE_CONTACTS_BATCH
+                    _events.tryEmit(DialerEvent.RequestWriteContactsPermission)
+                }
+                DeleteContactsResult.Failed -> {
+                    _uiState.update { it.copy(isDeletingContacts = false) }
+                    showStatusBanner(
+                        resId = R.string.status_contacts_delete_error,
+                        fallback = "Impossibile eliminare i contatti",
+                    )
+                }
+            }
+        }
+    }
+
     // --- Recents Multi-Selection & Batch Deletion ---
 
     fun enterRecentsSelectionMode(index: Int) {
@@ -524,9 +867,24 @@ class DialerViewModel(
             val clamped = index.coerceIn(0, state.filteredRecentCalls.lastIndex)
             state.copy(
                 activeContactDialog = null,
+                contactsOptionsMenu = null,
                 selectedRecentIndex = clamped,
                 isRecentsSelectionMode = true,
                 selectedRecentIdsForDeletion = state.selectedRecentIdsForDeletion + recent.id,
+                isDeletingRecents = false,
+            )
+        }
+    }
+
+    fun enterRecentsSelectionModeFromMenu() {
+        commitRecentPendingMultiTap()
+        _uiState.update { state ->
+            if (state.filteredRecentCalls.isEmpty()) return@update state
+            state.copy(
+                activeContactDialog = null,
+                contactsOptionsMenu = null,
+                isRecentsSelectionMode = true,
+                selectedRecentIdsForDeletion = emptySet(),
                 isDeletingRecents = false,
             )
         }
@@ -584,7 +942,10 @@ class DialerViewModel(
 
         val idsToDelete = state.selectedRecentIdsForDeletion
         if (idsToDelete.isEmpty()) {
-            showStatusBanner("Seleziona almeno una chiamata")
+            showStatusBanner(
+                resId = R.string.status_recents_select_one,
+                fallback = "Seleziona almeno una chiamata",
+            )
             return
         }
 
@@ -601,8 +962,18 @@ class DialerViewModel(
             val deletedCount = state.recentCalls.size - remaining.size
             exitRecentsSelectionMode()
             setRecentCallsInternal(remaining)
-            val msg = if (deletedCount == 1) "1 chiamata eliminata" else "$deletedCount chiamate eliminate"
-            showStatusBanner(msg)
+            if (deletedCount == 1) {
+                showStatusBanner(
+                    resId = R.string.status_recents_deleted_one,
+                    fallback = "1 chiamata eliminata",
+                )
+            } else {
+                showStatusBanner(
+                    resId = R.string.status_recents_deleted_many,
+                    deletedCount,
+                    fallback = "$deletedCount chiamate eliminate",
+                )
+            }
             return
         }
 
@@ -612,12 +983,18 @@ class DialerViewModel(
                 is DeleteRecentsResult.Deleted -> {
                     exitRecentsSelectionMode()
                     refreshRecentCalls()
-                    val msg = if (result.count == 1) {
-                        "1 chiamata eliminata"
+                    if (result.count == 1) {
+                        showStatusBanner(
+                            resId = R.string.status_recents_deleted_one,
+                            fallback = "1 chiamata eliminata",
+                        )
                     } else {
-                        "${result.count} chiamate eliminate"
+                        showStatusBanner(
+                            resId = R.string.status_recents_deleted_many,
+                            result.count,
+                            fallback = "${result.count} chiamate eliminate",
+                        )
                     }
-                    showStatusBanner(msg)
                 }
                 DeleteRecentsResult.PermissionDenied -> {
                     _uiState.update { it.copy(isDeletingRecents = false) }
@@ -626,7 +1003,10 @@ class DialerViewModel(
                 }
                 DeleteRecentsResult.Failed -> {
                     _uiState.update { it.copy(isDeletingRecents = false) }
-                    showStatusBanner("Impossibile eliminare le chiamate")
+                    showStatusBanner(
+                        resId = R.string.status_recents_delete_error,
+                        fallback = "Impossibile eliminare le chiamate",
+                    )
                 }
             }
         }
@@ -912,7 +1292,10 @@ class DialerViewModel(
         val last = draft.lastNameCommitted.trim()
         val finalName = listOf(first, last).filter { it.isNotEmpty() }.joinToString(" ")
         if (finalName.isEmpty()) {
-            showStatusBanner("Inserisci il nome del contatto")
+            showStatusBanner(
+                resId = R.string.status_enter_contact_name,
+                fallback = "Inserisci il nome del contatto",
+            )
             selectNewContactField(NewContactField.FIRST_NAME)
             return
         }
@@ -941,14 +1324,25 @@ class DialerViewModel(
                     .sortedWith(compareByDescending<Contact> { it.isStarred }.thenBy { it.displayName.lowercase() })
             )
             dismissNewContactDraft()
-            val msg = when {
+            when {
                 draft.selectedTarget.isGoogle && !draft.selectedTarget.accountName.isNullOrBlank() ->
-                    "Salvato su Google (${draft.selectedTarget.accountName})"
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_google,
+                        draft.selectedTarget.accountName,
+                        fallback = "Salvato su Google (${draft.selectedTarget.accountName})",
+                    )
                 draft.selectedTarget.accountType != null ->
-                    "Salvato in ${draft.selectedTarget.label}"
-                else -> "Contatto salvato sul dispositivo"
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_account,
+                        draft.selectedTarget.label,
+                        fallback = "Salvato in ${draft.selectedTarget.label}",
+                    )
+                else ->
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_local,
+                        fallback = "Contatto salvato sul dispositivo",
+                    )
             }
-            showStatusBanner(msg)
             return
         }
 
@@ -968,17 +1362,28 @@ class DialerViewModel(
                 is SaveContactResult.SavedToGoogle -> {
                     dismissNewContactDraft()
                     refreshAllData()
-                    showStatusBanner("Salvato su Google (${result.accountName})")
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_google,
+                        result.accountName,
+                        fallback = "Salvato su Google (${result.accountName})",
+                    )
                 }
                 is SaveContactResult.SavedToAccount -> {
                     dismissNewContactDraft()
                     refreshAllData()
-                    showStatusBanner("Salvato in ${result.accountLabel}")
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_account,
+                        result.accountLabel,
+                        fallback = "Salvato in ${result.accountLabel}",
+                    )
                 }
                 SaveContactResult.SavedToDevice -> {
                     dismissNewContactDraft()
                     refreshAllData()
-                    showStatusBanner("Contatto salvato sul dispositivo")
+                    showStatusBanner(
+                        resId = R.string.status_contact_saved_local,
+                        fallback = "Contatto salvato sul dispositivo",
+                    )
                 }
                 SaveContactResult.PermissionDenied -> {
                     _uiState.update { state ->
@@ -991,7 +1396,10 @@ class DialerViewModel(
                     _uiState.update { state ->
                         state.copy(newContactDraft = state.newContactDraft?.copy(isSaving = false))
                     }
-                    showStatusBanner("Impossibile salvare il contatto")
+                    showStatusBanner(
+                        resId = R.string.status_contact_save_error,
+                        fallback = "Impossibile salvare il contatto",
+                    )
                 }
             }
         }
@@ -1331,12 +1739,18 @@ class DialerViewModel(
         val number = draft.phoneNumber.trim()
 
         if (combinedName.isEmpty()) {
-            showStatusBanner("Inserisci il nome del contatto")
+            showStatusBanner(
+                resId = R.string.status_enter_contact_name,
+                fallback = "Inserisci il nome del contatto",
+            )
             selectEditField(EditContactField.FIRST_NAME)
             return
         }
         if (number.isEmpty()) {
-            showStatusBanner("Inserisci un numero di telefono")
+            showStatusBanner(
+                resId = R.string.status_enter_contact_number,
+                fallback = "Inserisci un numero di telefono",
+            )
             selectEditField(EditContactField.PHONE_NUMBER)
             return
         }
@@ -1382,7 +1796,17 @@ class DialerViewModel(
                 updatedList.sortedWith(compareByDescending<Contact> { it.isStarred }.thenBy { it.displayName.lowercase() })
             )
             dismissContactEdit()
-            showStatusBanner(if (draft.isNewContact) "Contatto salvato" else "Contatto aggiornato")
+            if (draft.isNewContact) {
+                showStatusBanner(
+                    resId = R.string.status_contact_saved,
+                    fallback = "Contatto salvato",
+                )
+            } else {
+                showStatusBanner(
+                    resId = R.string.status_contact_updated,
+                    fallback = "Contatto aggiornato",
+                )
+            }
             return
         }
 
@@ -1403,17 +1827,28 @@ class DialerViewModel(
                     is SaveContactResult.SavedToGoogle -> {
                         dismissContactEdit()
                         refreshAllData()
-                        showStatusBanner("Salvato su Google (${result.accountName})")
+                        showStatusBanner(
+                            resId = R.string.status_contact_saved_google,
+                            result.accountName,
+                            fallback = "Salvato su Google (${result.accountName})",
+                        )
                     }
                     is SaveContactResult.SavedToAccount -> {
                         dismissContactEdit()
                         refreshAllData()
-                        showStatusBanner("Salvato in ${result.accountLabel}")
+                        showStatusBanner(
+                            resId = R.string.status_contact_saved_account,
+                            result.accountLabel,
+                            fallback = "Salvato in ${result.accountLabel}",
+                        )
                     }
                     SaveContactResult.SavedToDevice -> {
                         dismissContactEdit()
                         refreshAllData()
-                        showStatusBanner("Contatto salvato sul dispositivo")
+                        showStatusBanner(
+                            resId = R.string.status_contact_saved_local,
+                            fallback = "Contatto salvato sul dispositivo",
+                        )
                     }
                     SaveContactResult.PermissionDenied -> {
                         _uiState.update { s ->
@@ -1426,7 +1861,10 @@ class DialerViewModel(
                         _uiState.update { s ->
                             s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
                         }
-                        showStatusBanner("Impossibile salvare il contatto")
+                        showStatusBanner(
+                            resId = R.string.status_contact_save_error,
+                            fallback = "Impossibile salvare il contatto",
+                        )
                     }
                 }
             } else {
@@ -1444,7 +1882,10 @@ class DialerViewModel(
                     UpdateContactResult.Updated -> {
                         dismissContactEdit()
                         refreshAllData()
-                        showStatusBanner("Contatto aggiornato")
+                        showStatusBanner(
+                            resId = R.string.status_contact_updated,
+                            fallback = "Contatto aggiornato",
+                        )
                     }
                     UpdateContactResult.PermissionDenied -> {
                         _uiState.update { s ->
@@ -1457,7 +1898,10 @@ class DialerViewModel(
                         _uiState.update { s ->
                             s.copy(contactEditDraft = s.contactEditDraft?.copy(isSaving = false))
                         }
-                        showStatusBanner("Impossibile modificare il contatto")
+                        showStatusBanner(
+                            resId = R.string.status_contact_update_error,
+                            fallback = "Impossibile modificare il contatto",
+                        )
                     }
                 }
             }
@@ -1531,7 +1975,10 @@ class DialerViewModel(
             val remaining = _uiState.value.allContacts.filterNot { it.contactId == target.contactId }
             setContactsInternal(remaining)
             dismissDeleteConfirmation()
-            showStatusBanner("Contatto eliminato")
+            showStatusBanner(
+                resId = R.string.status_contact_deleted,
+                fallback = "Contatto eliminato",
+            )
             return
         }
 
@@ -1543,7 +1990,10 @@ class DialerViewModel(
                 DeleteContactResult.Deleted -> {
                     dismissDeleteConfirmation()
                     refreshAllData()
-                    showStatusBanner("Contatto eliminato")
+                    showStatusBanner(
+                        resId = R.string.status_contact_deleted,
+                        fallback = "Contatto eliminato",
+                    )
                 }
                 DeleteContactResult.PermissionDenied -> {
                     _uiState.update { s ->
@@ -1554,7 +2004,10 @@ class DialerViewModel(
                 }
                 DeleteContactResult.Failed -> {
                     dismissDeleteConfirmation()
-                    showStatusBanner("Impossibile eliminare il contatto")
+                    showStatusBanner(
+                        resId = R.string.status_contact_delete_error,
+                        fallback = "Impossibile eliminare il contatto",
+                    )
                 }
             }
         }
@@ -1784,6 +2237,20 @@ class DialerViewModel(
             return
         }
 
+        current.contactsOptionsMenu?.let { menu ->
+            when (menu.page) {
+                OptionsMenuPage.MAIN -> when (digit) {
+                    '1' -> executeOptionsAction(ContactsOptionsAction.REFRESH)
+                    '2' -> executeOptionsAction(ContactsOptionsAction.SELECT)
+                    '3' -> executeOptionsAction(ContactsOptionsAction.LANGUAGE)
+                    '0' -> dismissContactsOptionsMenu()
+                }
+                // Language picker uses classic D-Pad Up/Down + OK + Back navigation (more than 9 options)
+                OptionsMenuPage.LANGUAGE_PICKER -> Unit
+            }
+            return
+        }
+
         if (current.activeContactDialog != null) {
             val upper = current.upperDialogActions
             when (digit) {
@@ -1809,6 +2276,7 @@ class DialerViewModel(
                 appendDialedDigit(digit)
             }
             DialerTab.CONTACTS -> {
+                if (current.isContactsSelectionMode) return
                 when {
                     digit in '0'..'9' -> handleContactsMultiTapKey(digit)
                     digit == '#' -> commitPendingMultiTap()
@@ -1839,7 +2307,11 @@ class DialerViewModel(
             handleEditLongPressZero()
             return
         }
-        if (current.newContactDraft != null || current.activeContactDialog != null || current.isReorderingFavorite) return
+        if (current.newContactDraft != null ||
+            current.contactsOptionsMenu != null ||
+            current.activeContactDialog != null ||
+            current.isReorderingFavorite
+        ) return
         when (current.activeTab) {
             DialerTab.KEYPAD -> {
                 _uiState.update { state ->
@@ -1859,6 +2331,7 @@ class DialerViewModel(
                 flashKey('+')
             }
             DialerTab.CONTACTS -> {
+                if (current.isContactsSelectionMode) return
                 multiTapCommitJob?.cancel()
                 _uiState.update { state ->
                     val base = state.contactSearchCommitted
@@ -1937,6 +2410,14 @@ class DialerViewModel(
             handleDraftBackspace()
             return
         }
+        state.contactsOptionsMenu?.let { menu ->
+            if (menu.page == OptionsMenuPage.LANGUAGE_PICKER) {
+                backFromLanguagePicker()
+            } else {
+                dismissContactsOptionsMenu()
+            }
+            return
+        }
         if (state.activeContactDialog != null) {
             dismissContactDialog()
             return
@@ -1965,6 +2446,10 @@ class DialerViewModel(
                 }
             }
             DialerTab.CONTACTS -> {
+                if (state.isContactsSelectionMode) {
+                    exitContactsSelectionMode()
+                    return
+                }
                 multiTapCommitJob?.cancel()
                 if (state.pendingMultiTapKey != null) {
                     _uiState.update { s ->
@@ -2035,6 +2520,10 @@ class DialerViewModel(
             clearNewContactField(state.newContactDraft.activeField)
             return
         }
+        if (state.contactsOptionsMenu != null) {
+            dismissContactsOptionsMenu()
+            return
+        }
         if (state.activeContactDialog != null) {
             dismissContactDialog()
             return
@@ -2055,6 +2544,10 @@ class DialerViewModel(
                 }
             }
             DialerTab.CONTACTS -> {
+                if (state.isContactsSelectionMode) {
+                    exitContactsSelectionMode()
+                    return
+                }
                 multiTapCommitJob?.cancel()
                 _uiState.update { s ->
                     val filtered = T9Matcher.filterByText(s.allContacts, "", s.favoriteOrder)
@@ -2113,6 +2606,35 @@ class DialerViewModel(
             val curIdx = fields.indexOf(state.newContactDraft.activeField)
             if (curIdx > 0) {
                 selectNewContactField(fields[curIdx - 1])
+            }
+            return
+        }
+        state.contactsOptionsMenu?.let { menu ->
+            when (menu.page) {
+                OptionsMenuPage.MAIN -> {
+                    val actions = ContactsOptionsAction.entries
+                    val curIdx = actions.indexOf(menu.selectedAction)
+                    if (curIdx > 0) {
+                        _uiState.update { s ->
+                            s.copy(
+                                contactsOptionsMenu = s.contactsOptionsMenu?.copy(
+                                    selectedAction = actions[curIdx - 1]
+                                )
+                            )
+                        }
+                    }
+                }
+                OptionsMenuPage.LANGUAGE_PICKER -> {
+                    if (menu.focusedLanguageIndex > 0) {
+                        _uiState.update { s ->
+                            s.copy(
+                                contactsOptionsMenu = s.contactsOptionsMenu?.copy(
+                                    focusedLanguageIndex = (menu.focusedLanguageIndex - 1).coerceAtLeast(0)
+                                )
+                            )
+                        }
+                    }
+                }
             }
             return
         }
@@ -2215,6 +2737,36 @@ class DialerViewModel(
             }
             return
         }
+        state.contactsOptionsMenu?.let { menu ->
+            when (menu.page) {
+                OptionsMenuPage.MAIN -> {
+                    val actions = ContactsOptionsAction.entries
+                    val curIdx = actions.indexOf(menu.selectedAction)
+                    if (curIdx in 0 until actions.lastIndex) {
+                        _uiState.update { s ->
+                            s.copy(
+                                contactsOptionsMenu = s.contactsOptionsMenu?.copy(
+                                    selectedAction = actions[curIdx + 1]
+                                )
+                            )
+                        }
+                    }
+                }
+                OptionsMenuPage.LANGUAGE_PICKER -> {
+                    val lastIdx = AppLanguage.orderedOptions.lastIndex
+                    if (menu.focusedLanguageIndex < lastIdx) {
+                        _uiState.update { s ->
+                            s.copy(
+                                contactsOptionsMenu = s.contactsOptionsMenu?.copy(
+                                    focusedLanguageIndex = (menu.focusedLanguageIndex + 1).coerceAtMost(lastIdx)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (state.activeContactDialog != null) {
             val upper = state.upperDialogActions
             _uiState.update { s ->
@@ -2299,6 +2851,7 @@ class DialerViewModel(
             saveNewContact()
             return
         }
+        if (state.contactsOptionsMenu != null) return
 
         commitPendingMultiTap()
         commitRecentPendingMultiTap()
@@ -2316,6 +2869,7 @@ class DialerViewModel(
 
         when (updatedState.activeTab) {
             DialerTab.CONTACTS -> {
+                if (updatedState.isContactsSelectionMode) return
                 val highlighted = updatedState.selectedContact
                 if (highlighted != null) {
                     initiateCall(highlighted.phoneNumber, highlighted.displayName)
@@ -2363,7 +2917,10 @@ class DialerViewModel(
                         }
                     }
                     else -> {
-                        showStatusBanner("Digita un numero o vai su Contatti")
+                        showStatusBanner(
+                            resId = R.string.status_no_number_or_contacts,
+                            fallback = "Digita un numero o vai su Contatti",
+                        )
                     }
                 }
             }
@@ -2427,6 +2984,18 @@ class DialerViewModel(
             return
         }
 
+        state.contactsOptionsMenu?.let { menu ->
+            when (menu.page) {
+                OptionsMenuPage.MAIN -> executeOptionsAction(menu.selectedAction)
+                OptionsMenuPage.LANGUAGE_PICKER -> {
+                    AppLanguage.orderedOptions.getOrNull(menu.focusedLanguageIndex)?.let {
+                        selectAppLanguage(it)
+                    }
+                }
+            }
+            return
+        }
+
         if (state.activeContactDialog != null) {
             executeDialogAction(state.selectedDialogAction)
             return
@@ -2439,6 +3008,10 @@ class DialerViewModel(
 
         when (state.activeTab) {
             DialerTab.CONTACTS -> {
+                if (state.isContactsSelectionMode) {
+                    toggleContactSelectionAt(state.selectedContactIndex)
+                    return
+                }
                 if (state.pendingMultiTapKey != null) {
                     commitPendingMultiTap()
                     return
@@ -2540,11 +3113,29 @@ class DialerViewModel(
     }
 
     fun showStatusBanner(message: String) {
+        showStatusBanner(StatusBanner(resId = null, fallbackText = message))
+    }
+
+    fun showStatusBanner(
+        @StringRes resId: Int,
+        vararg formatArgs: Any,
+        fallback: String = "",
+    ) {
+        showStatusBanner(
+            StatusBanner(
+                resId = resId,
+                formatArgs = formatArgs.toList(),
+                fallbackText = fallback,
+            )
+        )
+    }
+
+    private fun showStatusBanner(banner: StatusBanner) {
         bannerClearJob?.cancel()
-        _uiState.update { it.copy(statusBanner = message) }
+        _uiState.update { it.copy(statusBannerMessage = banner) }
         bannerClearJob = viewModelScope.launch {
             delay(2600)
-            _uiState.update { it.copy(statusBanner = null) }
+            _uiState.update { it.copy(statusBannerMessage = null) }
         }
     }
 
@@ -2557,7 +3148,34 @@ class DialerViewModel(
         }
     }
 
+    private fun canTriggerCenterLongPressSelection(state: DialerUiState): Boolean {
+        val noOverlayOpen = state.deleteContactConfirmation == null &&
+            state.contactEditDraft == null &&
+            state.newContactDraft == null &&
+            state.contactsOptionsMenu == null &&
+            state.activeContactDialog == null
+        if (!noOverlayOpen) return false
+        return when (state.activeTab) {
+            DialerTab.CONTACTS ->
+                !state.isContactsSelectionMode &&
+                    !state.isReorderingFavorite &&
+                    state.pendingMultiTapKey == null &&
+                    state.hasContactsPermission &&
+                    state.filteredContacts.isNotEmpty()
+            DialerTab.RECENTS ->
+                !state.isRecentsSelectionMode &&
+                    state.pendingRecentMultiTapKey == null &&
+                    state.hasCallLogPermission &&
+                    state.filteredRecentCalls.isNotEmpty()
+            DialerTab.KEYPAD -> false
+        }
+    }
+
     fun handleHardwareKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean {
+        val isCenterKey = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
         if (action == KeyEvent.ACTION_UP) {
             if (keyCode == KeyEvent.KEYCODE_0 || keyCode == KeyEvent.KEYCODE_NUMPAD_0) {
                 zeroLongPressConverted = false
@@ -2565,17 +3183,25 @@ class DialerViewModel(
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 lastVerticalNavAtMs = Long.MIN_VALUE
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                keyCode == KeyEvent.KEYCODE_ENTER ||
-                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            ) {
+            if (isCenterKey) {
+                val shouldTriggerShortPress = centerShortPressPending && !centerLongPressHandled
+                centerShortPressPending = false
                 centerLongPressHandled = false
+                val wasConsumed = consumedDownKeys.remove(keyCode)
+                if (wasConsumed && shouldTriggerShortPress && canTriggerCenterLongPressSelection(_uiState.value)) {
+                    onCenterOkPressed()
+                }
+                return wasConsumed
             }
             return consumedDownKeys.remove(keyCode)
         }
 
         if (action != KeyEvent.ACTION_DOWN) {
             return false
+        }
+
+        if (!isCenterKey) {
+            centerShortPressPending = false
         }
 
         val handled = when (keyCode) {
@@ -2626,6 +3252,11 @@ class DialerViewModel(
                                 else -> Unit
                             }
                         }
+                        state.contactsOptionsMenu != null -> {
+                            if (state.contactsOptionsMenu.page == OptionsMenuPage.LANGUAGE_PICKER) {
+                                backFromLanguagePicker()
+                            }
+                        }
                         state.activeContactDialog != null -> {
                             if (state.selectedDialogAction == ContactDialogAction.CALL) {
                                 _uiState.update { s ->
@@ -2634,6 +3265,7 @@ class DialerViewModel(
                             }
                         }
                         state.isReorderingFavorite -> Unit
+                        state.activeTab == DialerTab.CONTACTS && state.isContactsSelectionMode -> Unit
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
                         else -> moveTabLeft()
                     }
@@ -2675,6 +3307,13 @@ class DialerViewModel(
                                 else -> Unit
                             }
                         }
+                        state.contactsOptionsMenu != null -> {
+                            if (state.contactsOptionsMenu.page == OptionsMenuPage.MAIN &&
+                                state.contactsOptionsMenu.selectedAction == ContactsOptionsAction.LANGUAGE
+                            ) {
+                                openLanguagePicker()
+                            }
+                        }
                         state.activeContactDialog != null -> {
                             if (state.selectedDialogAction == ContactDialogAction.CLOSE) {
                                 _uiState.update { s ->
@@ -2683,6 +3322,7 @@ class DialerViewModel(
                             }
                         }
                         state.isReorderingFavorite -> Unit
+                        state.activeTab == DialerTab.CONTACTS && state.isContactsSelectionMode -> Unit
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> Unit
                         else -> moveTabRight()
                     }
@@ -2702,18 +3342,25 @@ class DialerViewModel(
             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (repeatCount == 0) {
                     centerLongPressHandled = false
-                    onCenterOkPressed()
-                } else if (repeatCount >= 1 && !centerLongPressHandled) {
                     val state = _uiState.value
-                    if (state.activeTab == DialerTab.RECENTS &&
-                        !state.isRecentsSelectionMode &&
-                        state.filteredRecentCalls.isNotEmpty() &&
-                        state.deleteContactConfirmation == null &&
-                        state.contactEditDraft == null &&
-                        state.newContactDraft == null
-                    ) {
+                    if (canTriggerCenterLongPressSelection(state)) {
+                        // Defer opening the contact menu until ACTION_UP so a long-press
+                        // enters multi-selection cleanly without flashing the menu first.
+                        centerShortPressPending = true
+                    } else {
+                        centerShortPressPending = false
+                        onCenterOkPressed()
+                    }
+                } else if (repeatCount >= 1 && !centerLongPressHandled && centerShortPressPending) {
+                    val state = _uiState.value
+                    if (canTriggerCenterLongPressSelection(state)) {
                         centerLongPressHandled = true
-                        enterRecentsSelectionMode(state.selectedRecentIndex)
+                        centerShortPressPending = false
+                        when (state.activeTab) {
+                            DialerTab.RECENTS -> enterRecentsSelectionMode(state.selectedRecentIndex)
+                            DialerTab.CONTACTS -> enterContactsSelectionMode(state.selectedContactIndex)
+                            DialerTab.KEYPAD -> Unit
+                        }
                     }
                 }
                 true
@@ -2727,19 +3374,15 @@ class DialerViewModel(
                         state.deleteContactConfirmation != null -> confirmDeleteContact()
                         state.contactEditDraft != null -> saveEditedContact()
                         state.newContactDraft != null -> saveNewContact()
+                        state.contactsOptionsMenu != null -> dismissContactsOptionsMenu()
                         state.activeContactDialog != null -> dismissContactDialog()
                         state.isReorderingFavorite -> confirmReorderFavorite()
+                        state.activeTab == DialerTab.CONTACTS && state.isContactsSelectionMode -> deleteSelectedContacts()
                         state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> deleteSelectedRecents()
                         state.activeTab == DialerTab.KEYPAD && state.canCreateNewContactFromDialer ->
                             openNewContactFromDialer()
-                        state.activeTab == DialerTab.CONTACTS && state.selectedContact != null ->
-                            openContactDialog(state.selectedContact!!)
-                        state.activeTab == DialerTab.RECENTS && state.selectedRecentCall != null -> {
-                            val recent = state.selectedRecentCall!!
-                            if (recent.phoneNumber.isNotBlank()) {
-                                openContactDialog(resolveRecentContact(recent))
-                            }
-                        }
+                        state.activeTab == DialerTab.CONTACTS || state.activeTab == DialerTab.RECENTS ->
+                            openContactsOptionsMenu()
                         else -> {
                             val tabs = DialerTab.entries
                             val nextIdx = (tabs.indexOf(state.activeTab) + 1) % tabs.size
@@ -2784,12 +3427,20 @@ class DialerViewModel(
                         if (repeatCount == 0) dismissNewContactDraft()
                         true
                     }
+                    state.contactsOptionsMenu != null -> {
+                        if (repeatCount == 0) dismissContactsOptionsMenu()
+                        true
+                    }
                     state.activeContactDialog != null -> {
                         if (repeatCount == 0) dismissContactDialog()
                         true
                     }
                     state.isReorderingFavorite -> {
                         if (repeatCount == 0) cancelReorderFavorite()
+                        true
+                    }
+                    state.activeTab == DialerTab.CONTACTS && state.isContactsSelectionMode -> {
+                        if (repeatCount == 0) exitContactsSelectionMode()
                         true
                     }
                     state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {
@@ -2895,12 +3546,26 @@ class DialerViewModel(
                 }
                 true
             }
+            state.contactsOptionsMenu != null -> {
+                if (repeatCount == 0) {
+                    if (state.contactsOptionsMenu.page == OptionsMenuPage.LANGUAGE_PICKER) {
+                        backFromLanguagePicker()
+                    } else {
+                        dismissContactsOptionsMenu()
+                    }
+                }
+                true
+            }
             state.activeContactDialog != null -> {
                 if (repeatCount == 0) dismissContactDialog()
                 true
             }
             state.isReorderingFavorite -> {
                 if (repeatCount == 0) cancelReorderFavorite()
+                true
+            }
+            state.activeTab == DialerTab.CONTACTS && state.isContactsSelectionMode -> {
+                if (repeatCount == 0) exitContactsSelectionMode()
                 true
             }
             state.activeTab == DialerTab.RECENTS && state.isRecentsSelectionMode -> {

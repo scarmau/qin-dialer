@@ -1,0 +1,200 @@
+<resources>
+    <string name="app_name">Qin Dialer</string>
+    <string name="launcher_name">الهاتف</string>
+
+    <!-- Bottom Tabs -->
+    <string name="tab_phone">الهاتف</string>
+    <string name="tab_contacts">جهات الاتصال</string>
+    <string name="tab_recents">السجل</string>
+
+    <!-- Keypad / Phone Screen -->
+    <string name="keypad_placeholder">أدخل رقماً أو T9</string>
+    <string name="keypad_call_button">اتصال</string>
+    <string name="keypad_t9_matches_header">T9 (%1$d)</string>
+
+    <!-- Contacts Screen -->
+    <string name="contacts_search_placeholder">اكتب بالأزرار (2-9)…</string>
+    <string name="contacts_search_keypad_hint">استخدم الأزرار الفعلية 2-9 للبحث</string>
+    <string name="contacts_count_format">%1$d/%2$d</string>
+    <string name="contacts_empty_title">لا توجد جهات اتصال</string>
+    <string name="contacts_empty_subtitle">دليل الهاتف فارغ أو لا يحتوي على أرقام محفوظة.</string>
+    <string name="contacts_no_match_title">لا توجد نتائج لـ "%1$s"</string>
+    <string name="contacts_no_match_subtitle">اضغط على حذف لتغيير البحث.</string>
+    <string name="contacts_reload">تحديث</string>
+    <string name="contacts_clear_filter">مسح</string>
+    <string name="contacts_permission_title">إذن جهات الاتصال</string>
+    <string name="contacts_permission_rationale">امنح إذن جهات الاتصال للتنقل بالأسهم والاتصال بالزر الأخضر.</string>
+    <string name="contacts_permission_grant">منح الأذونات</string>
+    <string name="contacts_section_favorites">المفضلة</string>
+    <string name="contacts_section_all">كل جهات الاتصال</string>
+    <string name="cd_favorite_contact">جهة اتصال مفضلة</string>
+    <string name="contacts_reorder_title">نقل المفضلة</string>
+    <string name="contacts_reorder_hint">▲▼ نقل · OK حفظ</string>
+    <string name="contacts_reorder_done">تم</string>
+    <string name="contacts_reorder_position_format">%1$d/%2$d</string>
+    <string name="status_favorites_order_saved">تم حفظ ترتيب المفضلة</string>
+    <string name="status_favorites_need_two">يلزم وجود مفضلتين على الأقل لإعادة الترتيب</string>
+    <string name="cd_reorder_move_up">نقل المفضلة للأعلى</string>
+    <string name="cd_reorder_move_down">نقل المفضلة للأسفل</string>
+    <string name="cd_reorder_confirm">حفظ ترتيب المفضلة</string>
+    <string name="cd_reorder_cancel">إلغاء إعادة الترتيب</string>
+    <string name="contacts_selection_count_one">تم تحديد 1</string>
+    <string name="contacts_selection_count_many">تم تحديد %1$d</string>
+    <string name="contacts_select_all">الكل</string>
+    <string name="contacts_deselect_all">لا شيء</string>
+    <string name="cd_select_contact_item">تحديد جهة الاتصال</string>
+    <string name="status_contacts_deleted_one">تم حذف جهة اتصال واحدة</string>
+    <string name="status_contacts_deleted_many">تم حذف %1$d من جهات الاتصال</string>
+    <string name="status_contacts_delete_error">تعذر حذف جهات الاتصال</string>
+    <string name="status_contacts_select_one">حدد جهة اتصال واحدة على الأقل</string>
+
+    <!-- Contacts Options & Language Picker -->
+    <string name="options_menu_title">الخيارات</string>
+    <string name="options_action_refresh">تحديث جهات الاتصال</string>
+    <string name="options_action_refresh_recents">تحديث المكالمات</string>
+    <string name="options_action_select_contacts">تحديد جهات الاتصال</string>
+    <string name="options_action_select_recents">تحديد المكالمات</string>
+    <string name="options_action_language">اللغة</string>
+    <string name="language_picker_title">اللغة</string>
+    <string name="language_system_default">لغة الجهاز</string>
+    <string name="language_system_subtitle">تلقائي · %1$s</string>
+    <string name="language_group_europe">أوروبا</string>
+    <string name="language_group_asia">آسيا</string>
+    <string name="language_group_middle_east">الشرق الأوسط</string>
+    <string name="language_name_english">الإنجليزية</string>
+    <string name="language_name_italian">الإيطالية</string>
+    <string name="language_name_spanish">الإسبانية</string>
+    <string name="language_name_french">الفرنسية</string>
+    <string name="language_name_german">الألمانية</string>
+    <string name="language_name_portuguese">البرتغالية</string>
+    <string name="language_name_chinese_simplified">الصينية (المبسطة)</string>
+    <string name="language_name_japanese">اليابانية</string>
+    <string name="language_name_korean">الكورية</string>
+    <string name="language_name_arabic">العربية</string>
+    <string name="status_contacts_refreshed">تم تحديث جهات الاتصال</string>
+    <string name="status_recents_refreshed">تم تحديث المكالمات الأخيرة</string>
+    <string name="status_language_changed">اللغة: %1$s</string>
+    <string name="cd_contacts_options">خيارات جهات الاتصال</string>
+    <string name="cd_recents_options">خيارات المكالمات الأخيرة</string>
+    <string name="cd_back_to_options">العودة إلى الخيارات</string>
+    <string name="cd_language_selected">اللغة المحددة</string>
+
+    <!-- Recents Screen -->
+    <string name="recents_header">المكالمات الأخيرة</string>
+    <string name="recents_empty_title">لا توجد مكالمات</string>
+    <string name="recents_empty_subtitle">سجل المكالمات فارغ.</string>
+    <string name="recents_permission_title">سجل المكالمات</string>
+    <string name="recents_permission_rationale">امنح إذن سجل المكالمات لعرض المكالمات الأخيرة ومعاودة الاتصال بالزر الأخضر.</string>
+    <string name="recents_type_incoming">مكالمة واردة</string>
+    <string name="recents_type_outgoing">مكالمة صادرة</string>
+    <string name="recents_type_missed">مكالمة فائتة</string>
+    <string name="recents_type_rejected">مكالمة مرفوضة</string>
+    <string name="recents_today">اليوم</string>
+    <string name="recents_yesterday">أمس</string>
+    <string name="recents_unknown_number">رقم غير معروف</string>
+    <string name="recents_selection_count_one">تم تحديد 1</string>
+    <string name="recents_selection_count_many">تم تحديد %1$d</string>
+    <string name="recents_select_all">الكل</string>
+    <string name="recents_deselect_all">لا شيء</string>
+    <string name="recents_delete_selected">حذف (%1$d)</string>
+    <string name="recents_delete_button">حذف</string>
+    <string name="recents_cancel_selection">إلغاء</string>
+    <string name="cd_exit_selection">إنهاء التحديد</string>
+    <string name="cd_select_recent_item">تحديد المكالمة</string>
+    <string name="status_recents_deleted_one">تم حذف مكالمة واحدة</string>
+    <string name="status_recents_deleted_many">تم حذف %1$d مكالمات</string>
+    <string name="status_recents_delete_error">تعذر حذف المكالمات</string>
+    <string name="status_recents_select_one">حدد مكالمة واحدة على الأقل</string>
+
+    <!-- Contact Action Overlay -->
+    <string name="dialog_action_call">اتصال</string>
+    <string name="dialog_action_edit">تعديل</string>
+    <string name="dialog_action_reorder_favorite">ترتيب المفضلة</string>
+    <string name="dialog_action_save_contact">حفظ جهة الاتصال</string>
+    <string name="dialog_action_sms">إرسال رسالة</string>
+    <string name="dialog_action_delete">حذف جهة الاتصال</string>
+    <string name="dialog_action_close">إغلاق</string>
+
+    <!-- Edit Contact Form -->
+    <string name="edit_contact_title">تعديل جهة الاتصال</string>
+    <string name="edit_contact_first_name_label">الاسم</string>
+    <string name="edit_contact_last_name_label">اللقب</string>
+    <string name="edit_contact_phone_label">الرقم</string>
+    <string name="edit_contact_first_name_placeholder">اكتب الاسم…</string>
+    <string name="edit_contact_last_name_placeholder">اكتب اللقب…</string>
+    <string name="edit_contact_phone_placeholder">أدخل الرقم…</string>
+    <string name="edit_contact_save">حفظ</string>
+    <string name="edit_contact_cancel">إلغاء</string>
+    <string name="edit_contact_favorite_label">المفضلة</string>
+    <string name="edit_contact_favorite_on">نعم</string>
+    <string name="edit_contact_favorite_off">لا</string>
+    <string name="cd_toggle_favorite">تبديل المفضلة</string>
+    <string name="status_contact_saved">تم حفظ جهة الاتصال</string>
+    <string name="status_contact_updated">تم تحديث جهة الاتصال</string>
+    <string name="status_contact_update_error">تعذر تعديل جهة الاتصال</string>
+    <string name="status_enter_contact_number">أدخل رقم هاتف</string>
+
+    <!-- Delete Contact Confirmation (5s auto-close) -->
+    <string name="delete_contact_title">حذف جهة الاتصال هذه؟</string>
+    <string name="delete_contact_subtitle">ستتم إزالة جهة الاتصال من دليل الهاتف.</string>
+    <string name="delete_contact_countdown">يغلق خلال %1$d ث</string>
+    <string name="delete_contact_confirm">حذف</string>
+    <string name="delete_contact_cancel">إلغاء</string>
+    <string name="status_contact_deleted">تم حذف جهة الاتصال</string>
+    <string name="status_contact_delete_error">تعذر حذف جهة الاتصال</string>
+
+    <!-- New Contact -->
+    <string name="new_contact_button">جهة اتصال جديدة</string>
+    <string name="new_contact_title">جهة اتصال جديدة</string>
+    <string name="new_contact_name_placeholder">اكتب الاسم (أزرار 2-9)…</string>
+    <string name="new_contact_account_google">Google · %1$s</string>
+    <string name="new_contact_account_google_default">حساب Google</string>
+    <string name="contact_save_target_label">الحفظ في</string>
+    <string name="contact_target_device">الجهاز</string>
+    <string name="cd_change_save_account">تغيير حساب الحفظ</string>
+    <string name="new_contact_save">حفظ</string>
+    <string name="new_contact_cancel">إلغاء</string>
+    <string name="status_contact_saved_google">تم الحفظ في Google (%1$s)</string>
+    <string name="status_contact_saved_account">تم الحفظ في %1$s</string>
+    <string name="status_contact_saved_local">تم حفظ جهة الاتصال على الجهاز</string>
+    <string name="status_contact_save_error">تعذر حفظ جهة الاتصال</string>
+    <string name="status_enter_contact_name">أدخل اسم جهة الاتصال</string>
+
+    <!-- Status & Errors -->
+    <string name="status_calling">جارٍ الاتصال بـ %1$s…</string>
+    <string name="status_dialer_fallback">جارٍ فتح تطبيق الهاتف…</string>
+    <string name="status_no_number">أدخل رقماً أو اختر جهة اتصال</string>
+    <string name="status_no_number_or_contacts">أدخل رقماً أو انتقل إلى جهات الاتصال</string>
+    <string name="status_sms_unavailable">لم يتم العثور على تطبيق رسائل</string>
+
+    <!-- Phone Types -->
+    <string name="phone_type_mobile">جوال</string>
+    <string name="phone_type_home">منزل</string>
+    <string name="phone_type_work">عمل</string>
+    <string name="phone_type_other">آخر</string>
+
+    <!-- In-Call Screen -->
+    <string name="incall_status_dialing">جارٍ الاتصال…</string>
+    <string name="incall_status_ringing">مكالمة واردة</string>
+    <string name="incall_status_holding">قيد الانتظار</string>
+    <string name="incall_status_ended">انتهت المكالمة</string>
+    <string name="incall_speaker">مكبر</string>
+    <string name="incall_keypad">لوحة</string>
+    <string name="incall_mute">كتم</string>
+    <string name="incall_hangup">إنهاء</string>
+    <string name="incall_answer">رد</string>
+    <string name="incall_reject">رفض</string>
+    <string name="banner_set_default_dialer">تعيين كتطبيق الهاتف الافتراضي</string>
+    <string name="banner_return_to_call">مكالمة جارية · عودة</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_call_action">بدء المكالمة</string>
+    <string name="cd_delete_digit">حذف آخر رقم</string>
+    <string name="cd_clear_filter">مسح فلتر البحث</string>
+    <string name="cd_refresh_contacts">تحديث القائمة</string>
+    <string name="cd_contact_icon">أيقونة جهة الاتصال</string>
+    <string name="cd_phone_tab">تبويب الهاتف</string>
+    <string name="cd_contacts_tab">تبويب جهات الاتصال</string>
+    <string name="cd_recents_tab">تبويب السجل</string>
+    <string name="cd_call_direction">اتجاه المكالمة</string>
+</resources>

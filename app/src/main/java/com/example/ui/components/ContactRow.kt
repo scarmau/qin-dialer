@@ -3,8 +3,10 @@ package com.example.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +22,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,6 +52,7 @@ import com.example.data.ContactMatch
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContactRow(
     match: ContactMatch,
@@ -63,12 +68,16 @@ fun ContactRow(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     clickEnabled: Boolean = true,
+    isSelectionMode: Boolean = false,
+    isCheckedForDeletion: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val contact = match.contact
 
     val containerColor by animateColorAsState(
         targetValue = when {
             isBeingReordered -> MaterialTheme.colorScheme.secondaryContainer
+            isSelectionMode && isCheckedForDeletion -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
             isSelected -> MaterialTheme.colorScheme.primaryContainer
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
@@ -79,6 +88,8 @@ fun ContactRow(
     val borderColor by animateColorAsState(
         targetValue = when {
             isBeingReordered -> MaterialTheme.colorScheme.secondary
+            isSelectionMode && isSelected -> MaterialTheme.colorScheme.primary
+            isSelectionMode && isCheckedForDeletion -> MaterialTheme.colorScheme.error
             isSelected -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
         },
@@ -87,7 +98,7 @@ fun ContactRow(
     )
 
     val highlightColor = MaterialTheme.colorScheme.secondary
-    val baseNameColor = if (isSelected || isBeingReordered) {
+    val baseNameColor = if (isSelected || isBeingReordered || (isSelectionMode && isCheckedForDeletion)) {
         MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f)
@@ -103,21 +114,25 @@ fun ContactRow(
             .fillMaxWidth()
             .heightIn(min = if (compact) 54.dp else 74.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = clickEnabled, onClick = onSelect)
+            .combinedClickable(
+                enabled = clickEnabled,
+                onClick = onSelect,
+                onLongClick = onLongPress,
+            )
             .testTag("contact_row_${contact.id}"),
         shape = RoundedCornerShape(12.dp),
         color = containerColor,
         border = BorderStroke(
             width = when {
                 isBeingReordered -> 2.5.dp
-                isSelected -> 2.dp
+                isSelected || (isSelectionMode && isCheckedForDeletion) -> 2.dp
                 else -> 1.dp
             },
             color = borderColor,
         ),
         tonalElevation = when {
             isBeingReordered -> 6.dp
-            isSelected -> 4.dp
+            isSelected || (isSelectionMode && isCheckedForDeletion) -> 4.dp
             else -> 0.dp
         },
         shadowElevation = if (isBeingReordered) 4.dp else 0.dp,
@@ -128,22 +143,22 @@ fun ContactRow(
                 .height(IntrinsicSize.Min),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Vivid left bar clearly marks the hardware-highlighted or grabbed item
+            // Vivid left bar clearly marks the hardware-highlighted, checked, or grabbed item
             Box(
                 modifier = Modifier
                     .width(
                         when {
                             isBeingReordered -> 6.dp
-                            isSelected -> 5.dp
+                            isSelected || (isSelectionMode && isCheckedForDeletion) -> 5.dp
                             else -> 0.dp
                         }
                     )
                     .fillMaxHeight()
                     .background(
-                        if (isBeingReordered) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.primary
+                        when {
+                            isBeingReordered -> MaterialTheme.colorScheme.secondary
+                            isSelectionMode && isCheckedForDeletion -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.primary
                         }
                     ),
             )
@@ -158,40 +173,64 @@ fun ContactRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val initialsContainNonAlnum = contact.initials.any { !it.isLetterOrDigit() }
-                Box(
-                    modifier = Modifier
-                        .size(if (compact) 30.dp else 40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isBeingReordered -> MaterialTheme.colorScheme.secondary
-                                isSelected -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isBeingReordered) {
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (compact) 30.dp else 40.dp)
+                            .testTag("contact_checkbox_${contact.id}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.SwapVert,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    } else {
-                        Text(
-                            text = contact.initials,
-                            fontFamily = if (initialsContainNonAlnum) FontFamily.Default else SpaceGroteskFontFamily,
-                            fontSize = if (compact) 12.sp else 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
+                            imageVector = if (isCheckedForDeletion) {
+                                Icons.Filled.CheckCircle
+                            } else {
+                                Icons.Outlined.RadioButtonUnchecked
+                            },
+                            contentDescription = stringResource(R.string.cd_select_contact_item),
+                            tint = if (isCheckedForDeletion) {
+                                MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1,
+                            modifier = Modifier.size(if (compact) 22.dp else 28.dp),
                         )
+                    }
+                } else {
+                    val initialsContainNonAlnum = contact.initials.any { !it.isLetterOrDigit() }
+                    Box(
+                        modifier = Modifier
+                            .size(if (compact) 30.dp else 40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isBeingReordered -> MaterialTheme.colorScheme.secondary
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isBeingReordered) {
+                            Icon(
+                                imageVector = Icons.Filled.SwapVert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            Text(
+                                text = contact.initials,
+                                fontFamily = if (initialsContainNonAlnum) FontFamily.Default else SpaceGroteskFontFamily,
+                                fontSize = if (compact) 12.sp else 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 

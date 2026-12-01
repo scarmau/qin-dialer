@@ -664,8 +664,13 @@ internal fun SaveTargetSelectorRow(
                     },
                     maxLines = 1,
                 )
+                val displayTargetLabel = if (target.id == ContactSaveTarget.DEVICE_TARGET_ID) {
+                    stringResource(R.string.contact_target_device)
+                } else {
+                    target.label
+                }
                 Text(
-                    text = target.label,
+                    text = displayTargetLabel,
                     fontFamily = SpaceGroteskFontFamily,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,

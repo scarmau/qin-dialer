@@ -1,10 +1,12 @@
 package com.example.ui
 
+import androidx.annotation.StringRes
 import com.example.data.Contact
 import com.example.data.ContactMatch
 import com.example.data.ContactSaveTarget
 import com.example.data.PhoneCallHelper
 import com.example.data.RecentCall
+import com.example.i18n.AppLanguage
 
 enum class DialerTab {
     KEYPAD,
@@ -20,6 +22,30 @@ enum class ContactDialogAction {
     DELETE,
     CLOSE,
 }
+
+enum class ContactsOptionsAction {
+    REFRESH,
+    SELECT,
+    LANGUAGE,
+    CLOSE,
+}
+
+enum class OptionsMenuPage {
+    MAIN,
+    LANGUAGE_PICKER,
+}
+
+data class ContactsOptionsMenuState(
+    val page: OptionsMenuPage = OptionsMenuPage.MAIN,
+    val selectedAction: ContactsOptionsAction = ContactsOptionsAction.REFRESH,
+    val focusedLanguageIndex: Int = 0,
+)
+
+data class StatusBanner(
+    @StringRes val resId: Int? = null,
+    val formatArgs: List<Any> = emptyList(),
+    val fallbackText: String = "",
+)
 
 enum class EditContactField {
     FIRST_NAME,
@@ -163,6 +189,9 @@ data class DialerUiState(
     val pendingMultiTapCandidates: List<Char> = emptyList(),
     val filteredContacts: List<ContactMatch> = emptyList(),
     val selectedContactIndex: Int = 0,
+    val isContactsSelectionMode: Boolean = false,
+    val selectedContactIdsForDeletion: Set<Long> = emptySet(),
+    val isDeletingContacts: Boolean = false,
     // Custom favorite ordering & active in-list reorder mode
     val favoriteOrder: List<String> = emptyList(),
     val reorderingFavoriteKey: String? = null,
@@ -197,10 +226,16 @@ data class DialerUiState(
     val deleteContactConfirmation: DeleteContactConfirmation? = null,
     // New Contact in-app overlay from Keypad (saves to Google account by default)
     val newContactDraft: NewContactDraft? = null,
+    // Contacts Options & Language Selection overlay
+    val selectedLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val contactsOptionsMenu: ContactsOptionsMenuState? = null,
     // Transient feedback
-    val statusBanner: String? = null,
+    val statusBannerMessage: StatusBanner? = null,
     val lastPressedKeyChar: Char? = null,
 ) {
+    val statusBanner: String?
+        get() = statusBannerMessage?.fallbackText
+
     val pendingMultiTapChar: Char?
         get() = pendingMultiTapCandidates.getOrNull(pendingMultiTapIndex)
 
